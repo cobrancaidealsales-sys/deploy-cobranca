@@ -8,25 +8,25 @@ Sistema de gestão de cobrança (Dashboard, Clientes, Cobranças, Tentativas, Ac
 ## Estrutura
 
 ```
-index.html                  telas e layout
-assets/app.js               lógica do sistema
-assets/styles.css           visual (mesmo do protótipo offline)
-assets/config.js            URL e chave pública do Supabase
-assets/vendor-*.js          bibliotecas empacotadas (supabase-js, leitura/escrita de XLSX)
-_headers                    cabeçalhos de segurança do Cloudflare Pages
+wrangler.jsonc              configuração do Cloudflare Worker (serve a pasta public/)
+public/index.html           telas e layout
+public/assets/app.js        lógica do sistema
+public/assets/styles.css    visual (mesmo do protótipo offline)
+public/assets/config.js     URL e chave pública do Supabase
+public/assets/vendor-*.js   bibliotecas empacotadas (supabase-js, leitura/escrita de XLSX)
+public/_headers             cabeçalhos de segurança
 supabase/migrations/        SQL do banco (já aplicado)
 ```
 
-## Publicar no Cloudflare Pages (uma vez só)
+## Publicação (Cloudflare Workers)
 
-1. No painel da Cloudflare, abra **Workers & Pages → Create → Pages → Connect to Git**.
-2. Escolha este repositório.
-3. Em *Build settings*: **Framework preset** = `None`, **Build command** = *(vazio)* e **Build output directory** = `/`.
-4. Clique em **Save and Deploy**. Depois disso, cada push na branch principal publica o site sozinho.
+O repositório está conectado ao Worker `deploy-cobranca`. Cada push na `main` publica sozinho
+(a Cloudflare roda `npx wrangler deploy`, que envia a pasta `public/`).
+O endereço é `https://deploy-cobranca.<seu-subdominio>.workers.dev`, visível no painel do Worker.
 
 ## Modo atual: sem login (temporário)
 
-O site abre direto, sem tela de login (`LOGIN_ATIVO = false` em `assets/config.js`), e o banco aceita leitura e escrita
+O site abre direto, sem tela de login (`LOGIN_ATIVO = false` em `public/assets/config.js`), e o banco aceita leitura e escrita
 sem conta (políticas `anon_all_temp`). Isso serve para a edição visual com dados fictícios. **Não coloque dados reais
 neste modo:** qualquer pessoa com o link vê e altera tudo.
 
@@ -43,7 +43,7 @@ Para religar o login: troque `LOGIN_ATIVO` para `true`, remova as políticas `an
 ## Rodar localmente
 
 ```bash
-python3 -m http.server 8080
+python3 -m http.server 8080 --directory public
 ```
 
 Depois abra http://localhost:8080.
