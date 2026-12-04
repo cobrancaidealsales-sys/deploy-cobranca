@@ -817,7 +817,7 @@ select option:checked{background:color-mix(in srgb,var(--is-acc) 16%,var(--is-pa
 select option:disabled{color:var(--is-mut2)}
 .modal select,.modal input,.modal textarea{background-color:var(--is-field);color:var(--is-ink);border-color:var(--is-line)}
 .cl-sel,#tcRes{background-color:var(--is-pan2)}
-:root[data-theme="light"] :is(.cl-sel,#tcRes,.tc-search input,.vc-per,.vc-btn:not(.primary),.cl-sortbar button,.fin-sortbar button,.fin-tabs){background-color:#FFFFFF}
+:root[data-theme="light"] :where(.cl-sel,#tcRes,.tc-search input,.vc-per,.vc-btn:not(.primary),.cl-sortbar button:not(.on),.fin-sortbar button:not(.on),.fin-tabs){background-color:#FFFFFF}
 :root[data-theme="light"] .vc-per,:root[data-theme="light"] .fin-tabs{background-color:#EEF2FA}
 @media(max-width:760px){#app .cl-sel{padding-right:28px!important;background-position:right 8px center!important}}
 /* lista do título do Dashboard */
@@ -912,3 +912,5 @@ body.sb-collapsed .nav--fim+.user{margin-top:8px}
 .loading p{color:var(--is-mut)}
 .spinner{border-color:color-mix(in srgb,var(--is-acc) 18%,transparent);border-top-color:var(--is-acc)}
 .badge{background:color-mix(in srgb,var(--is-acc) 9%,transparent);color:var(--is-acc)}
+:root[data-theme="light"] :is(.vc-cal,.vc-tip){background:#FFFFFF}
+@media(min-width:761px){.fin-tbl:has(#canHead) th button{padding:10px 7px}.fin-tbl:has(#canHead) th:not(:has(button)){padding:10px 7px}.fin-tbl:has(#canHead) td{padding:12px 7px}.fin-tbl:has(#canHead) td.c-cli,.fin-tbl:has(#canHead) th.c-cli{min-width:140px}}
