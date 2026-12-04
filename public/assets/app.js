@@ -92,7 +92,8 @@ async function loadAll() {
   S.acordos.forEach(x => x.acordo_parcelas.sort((m, n) => m.numero - n.numero));
 }
 async function refresh(msg) {
-  try { await loadAll(); renderAll(); if (msg) toast(msg, 'ok'); } catch (e) { fail(e); }
+  try { await loadAll(); S.loaded = true; S.loadError = null; renderAll(); if (msg) toast(msg, 'ok'); }
+  catch (e) { fail(e); if (!S.loaded) { S.loadError = e?.message || String(e); renderDashboard(); } }
 }
 async function run(promise, okMsg) {
   const { error } = await promise;
@@ -188,10 +189,24 @@ async function downloadXlsx(filename, header, rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-/* ====================== DASHBOARD ====================== */
-const dashMonth = $('#dashMonth');
-dashMonth.value = thisMonth();
-dashMonth.onchange = () => renderDashboard();
+/* ====================== DASHBOARD · Visão da carteira ====================== */
+// Meta de recebimento do período (MOD/03). Ajuste aqui quando a meta oficial for definida.
+const META_RECEBIMENTO = 85;
+const brl0 = v => 'R$ ' + Math.round(Number(v) || 0).toLocaleString('pt-BR');
+const pctBR = (v, d = 1) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }) + '%';
+const MESES_CURTO = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+const ontem = () => { const d = new Date(); d.setDate(d.getDate() - 1); return isoDate(d); };
+const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+
+// Período selecionado: este mês, mês passado ou personalizado (ini/fim em AAAA-MM-DD, fuso local)
+S.periodo = { tipo: 'este' };
+function periodo() {
+  const p = S.periodo;
+  if (p.tipo === 'custom') return { ini: p.ini, fim: p.fim, ym: p.fim.slice(0, 7), label: `${fmtDate(p.ini)} a ${fmtDate(p.fim)}`, curto: `${fmtDate(p.ini).slice(0, 5)} – ${fmtDate(p.fim)}` };
+  const ym = p.tipo === 'passado' ? shiftMonth(thisMonth(), -1) : thisMonth();
+  return { ini: ym + '-01', fim: monthEnd(ym), ym, label: monthLabel(ym), curto: monthLabel(ym) };
+}
+const noPeriodo = (d, per) => d >= per.ini && d <= per.fim;
 
 function monthStats(ym) {
   const ps = S.parcelas.filter(p => p.vencimento.startsWith(ym));
@@ -200,50 +215,272 @@ function monthStats(ym) {
   const vencido = ps.filter(p => effStatus(p) === 'vencido').reduce((s, p) => s + num(p.valor), 0);
   return { previsto, recebido, vencido };
 }
-function dashResumo(ym) {
-  const end = monthEnd(ym);
-  const ativos = S.clientes.filter(c => c.status === 'ativo' || c.status === 'inadimplente');
+// Contrato ativo no mês: começou até o fim do mês, ainda não terminou e o cliente não está cancelado
+function contratosAtivos(ym) {
+  const ini = ym + '-01', fim = monthEnd(ym);
+  return S.clientes.filter(c => c.status !== 'cancelado' && (!c.inicio_contrato || (c.inicio_contrato <= fim && addMonths(c.inicio_contrato, c.prazo_meses || 12) > ini)));
+}
+const carteiraMes = ym => contratosAtivos(ym).reduce((s, c) => s + num(c.valor_parcela), 0);
+const ultimos12 = ym => Array.from({ length: 12 }, (_, i) => shiftMonth(ym, i - 11));
+
+function calcCarteira() {
+  const per = periodo(), hoje = today();
+  const ps = S.parcelas.filter(p => noPeriodo(p.vencimento, per));
+  const previsto = ps.reduce((s, p) => s + num(p.valor), 0);
+  const pagas = ps.filter(p => p.status === 'pago');
+  const recebido = pagas.reduce((s, p) => s + num(p.valor), 0);
+  const vencidas = ps.filter(p => effStatus(p) === 'vencido');
+  const vencido = vencidas.reduce((s, p) => s + num(p.valor), 0);
+  const novosVencidos = vencidas.filter(p => p.vencimento === ontem()).reduce((s, p) => s + num(p.valor), 0);
+  const aReceber = Math.max(0, previsto - recebido - vencido);
+  const ativos = contratosAtivos(per.ym);
   const carteira = ativos.reduce((s, c) => s + num(c.valor_parcela), 0);
-  const m = monthStats(ym);
-  const vencidoAte = S.parcelas.filter(p => effStatus(p) === 'vencido' && p.vencimento <= end).reduce((s, p) => s + num(p.valor), 0);
-  const pct = m.previsto ? Math.round((m.recebido / m.previsto) * 100) : 0;
-  const jaVenceu = S.parcelas.filter(p => p.vencimento <= end && p.vencimento < today() || (p.status === 'pago' && p.vencimento <= end));
-  const base = jaVenceu.reduce((s, p) => s + num(p.valor), 0);
-  const tx = base ? (vencidoAte / base) * 100 : 0;
-  const [saude, saudeCls] = tx < 5 ? ['Carteira saudável', 'green'] : tx < 15 ? ['Carteira moderada', 'amber'] : ['Carteira crítica', 'red'];
-  return { end, ativos, carteira, m, vencidoAte, pct, base, tx, saude, saudeCls };
-}
-function renderDashboard() {
-  const ym = dashMonth.value || thisMonth();
-  const { ativos, carteira, m, vencidoAte } = dashResumo(ym);
-  const cards = [
-    ['#6aafff', 'Carteira mensal ativa', brl(carteira), `${ativos.length} contratos ativos`],
-    ['#b3a1ed', 'Previsão de recebimento', brl(m.previsto), 'Parcelas do período'],
-    ['#52ce9a', 'Recebido', brl(m.recebido), 'Pagamentos efetivados'],
-    ['#fa7b84', 'Vencido', brl(vencidoAte), 'Em atraso até o fim do período'],
+  const carteiraAnt = carteiraMes(shiftMonth(per.ym, -1));
+  const varCarteira = carteiraAnt ? ((carteira - carteiraAnt) / carteiraAnt) * 100 : null;
+  const meses = ultimos12(per.ym);
+  const stats12 = meses.map(monthStats);
+  // Saúde: clientes não cancelados pela situação do título mais atrasado, hoje
+  const faixas = [
+    { k: 'em_dia', l: 'Em dia', c: '#4ADEDE', n: 0 },
+    { k: 'ate30', l: 'Atraso até 30 dias', c: '#F5C451', n: 0 },
+    { k: 'ate90', l: 'Atraso de 31 a 90 dias', c: '#FF9A5C', n: 0 },
+    { k: 'mais90', l: 'Inadimplentes (+90 dias)', c: '#FF6B7A', n: 0 },
   ];
-  $('#dashCards').innerHTML = cards.map(([c, t, v, s]) => `<article class="panel card"><div class="accent" style="background:${c}"></div><small>${t}</small><strong>${v}</strong><p>${s}</p></article>`).join('');
-
-  const pct = m.previsto ? Math.round((m.recebido / m.previsto) * 100) : 0;
-  const ang = Math.PI * (1 - Math.min(pct, 100) / 100);
-  const x = 100 + 80 * Math.cos(ang), y = 100 - 80 * Math.sin(ang);
-  $('#dashMeter').innerHTML = `<svg viewBox="0 0 200 110"><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#1d3049" stroke-width="16" stroke-linecap="round"/>${pct > 0 ? `<path d="M20 100 A80 80 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="#52ce9a" stroke-width="16" stroke-linecap="round"/>` : ''}</svg><div class="num">${pct}%</div><small>${brl(m.recebido)} de ${brl(m.previsto)}</small>`;
-
-  const year = ym.slice(0, 4);
-  const months = MESES.map((lbl, i) => ({ lbl, ym: `${year}-${pad(i + 1)}`, ...monthStats(`${year}-${pad(i + 1)}`) }));
-  const max = Math.max(1, ...months.map(x => x.previsto));
-  const h = v => Math.round((v / max) * 150);
-  $('#chartSub').textContent = `Ano de ${year} · valores por vencimento da parcela.`;
-  $('#dashChart').innerHTML = months.map(x => `<div class="month ${x.ym === ym ? 'current' : ''}" title="${x.lbl}/${year}\nCarteira: ${brl(x.previsto)}\nRecebido: ${brl(x.recebido)}\nVencido: ${brl(x.vencido)}"><div class="barstack"><i style="height:${h(x.previsto)}px"></i><b style="height:${h(x.recebido)}px"></b><u style="height:${h(x.vencido)}px"></u></div><span>${x.lbl}</span></div>`).join('');
-
-  const { base, tx, saude: bt, saudeCls: bc } = dashResumo(ym);
-  $('#healthText').textContent = `${tx.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% em atraso até o período (${brl(vencidoAte)} de ${brl(base)} já vencidos).`;
-  const hb = $('#healthBadge'); hb.textContent = bt; hb.className = 'badge ' + bc;
+  for (const c of S.clientes.filter(c => c.status !== 'cancelado')) {
+    const atrasadas = S.parcelas.filter(p => p.cliente_id === c.id && effStatus(p) === 'vencido');
+    const dias = atrasadas.length ? Math.max(...atrasadas.map(p => diasEntre(p.vencimento, hoje))) : 0;
+    faixas[dias === 0 ? 0 : dias <= 30 ? 1 : dias <= 90 ? 2 : 3].n++;
+  }
+  const totalCli = faixas.reduce((s, f) => s + f.n, 0);
+  const emDiaPct = totalCli ? (faixas[0].n / totalCli) * 100 : 0;
+  const saude = !totalCli ? ['SEM DADOS', 'nt'] : emDiaPct >= 80 ? ['SAUDÁVEL', 'up'] : emDiaPct >= 65 ? ['ATENÇÃO', 'warn'] : ['CRÍTICA', 'dn'];
+  const ano = per.fim.slice(0, 4);
+  const anoMeses = MESES.map((_, i) => `${ano}-${pad(i + 1)}`);
+  const anoStats = anoMeses.map(monthStats);
+  return {
+    per, ps, previsto, recebido, vencido, aReceber, novosVencidos, boletos: ps.length,
+    clientesVencidos: new Set(vencidas.map(p => p.cliente_id)).size,
+    ativos, carteira, varCarteira, meses, stats12,
+    spark: {
+      carteira: meses.map(carteiraMes),
+      previsto: stats12.map(s => s.previsto),
+      recebido: meses.map((m, i) => [m, stats12[i].recebido]).filter(([m]) => m < thisMonth()).map(x => x[1]), // só meses fechados
+      vencido: stats12.map(s => s.vencido),
+    },
+    faixas, totalCli, emDiaPct, saude, ano, anoMeses, anoStats,
+  };
 }
+
+function sparkSVG(arr, cor, id) {
+  if (arr.length < 2) arr = [arr[0] || 0, arr[0] || 0];
+  const n = arr.length, mn = Math.min(...arr), mx = Math.max(...arr);
+  const pts = arr.map((v, i) => [(i / (n - 1)) * 200, 34 - ((v - mn) / (mx - mn || 1)) * 28]);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+  return `<svg class="vc-sp" viewBox="0 0 200 38" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${cor}" stop-opacity=".35"/><stop offset="1" stop-color="${cor}" stop-opacity="0"/></linearGradient></defs><path d="${d} L200 38 L0 38Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="${cor}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function renderDashboard() {
+  const body = $('#vcBody');
+  const per = periodo();
+  $('#vcCode').textContent = `IS/FIN-${per.ym.slice(5, 7)}${per.ym.slice(2, 4)}`;
+  $$('.vc-per [data-per]').forEach(b => b.classList.toggle('on', b.dataset.per === S.periodo.tipo));
+  $('#perCustom').textContent = S.periodo.tipo === 'custom' ? per.curto.toUpperCase() : 'PERSONALIZADO';
+
+  if (S.loadError) {
+    body.innerHTML = `<section class="is-card vc-state"><span class="is-mono">ERRO DE CARGA</span><h2>Não foi possível carregar os dados</h2><p>${esc(S.loadError)}</p><button class="vc-btn primary" id="vcRetry">${ico('sincronizar')}<span>Tentar de novo</span></button></section>`;
+    $('#vcRetry').onclick = async () => { S.loadError = null; S.loaded = false; renderDashboard(); await refresh(); };
+    return;
+  }
+  if (!S.loaded) {
+    const sk = '<div class="vc-sk" style="width:55%"></div><div class="vc-sk big"></div><div class="vc-sk" style="height:38px"></div><div class="vc-sk" style="width:40%"></div>';
+    body.innerHTML = `<section class="vc-kpis">${[1, 2, 3, 4].map(i => `<article class="is-card vc-k" aria-busy="true"><span class="is-mono">KPI/0${i}</span>${sk}</article>`).join('')}</section>
+      <div class="vc-row"><section class="is-card" aria-busy="true"><div class="vc-sk" style="height:200px"></div></section><section class="is-card" aria-busy="true"><div class="vc-sk" style="height:200px"></div></section></div>
+      <section class="is-card" aria-busy="true"><div class="vc-sk" style="height:320px"></div></section>`;
+    return;
+  }
+
+  const d = calcCarteira();
+  const vazio = d.boletos === 0;
+  const val = v => (vazio ? '—' : brl0(v));
+  const varChip = d.varCarteira == null ? ['nt', 'SEM BASE'] : d.varCarteira >= 0 ? ['up', `▲ ${pctBR(d.varCarteira)}`] : ['dn', `▼ ${pctBR(Math.abs(d.varCarteira))}`];
+  const kpis = [
+    { code: 'KPI/01', l: 'Carteira mensal ativa', v: brl0(d.carteira), cor: '#6F9FFF', s: d.spark.carteira, chip: varChip, f: `${d.ativos.length} contratos ativos`, tip: 'Variação em relação ao mês anterior' },
+    { code: 'KPI/02', l: 'Previsão de recebimento', v: val(d.previsto), cor: '#A28BFF', s: d.spark.previsto, chip: ['nt', `${d.boletos} BOLETO${d.boletos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : `vencimentos em ${per.label}`, go: 'previsto' },
+    { code: 'KPI/03', l: 'Total recebido', v: val(d.recebido), cor: '#4ADEDE', s: d.spark.recebido, chip: ['up', vazio ? '—' : pctBR(d.previsto ? (d.recebido / d.previsto) * 100 : 0)], f: vazio ? 'Sem cobranças neste período' : 'da previsão do período', go: 'pago' },
+    { code: 'KPI/04', l: 'Vencido', v: val(d.vencido), cor: '#FF6B7A', s: d.spark.vencido, chip: ['dn', `${d.clientesVencidos} CLIENTE${d.clientesVencidos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : d.novosVencidos ? `+${brl0(d.novosVencidos)} desde ontem` : 'nenhum novo vencido desde ontem', go: 'vencido' },
+  ];
+
+  // Saúde
+  const C = 2 * Math.PI * 15.9; let off = 0;
+  const donut = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="#0A1229" stroke-width="4.5"/><circle cx="21" cy="21" r="19.6" fill="none" stroke="#24305A" stroke-width=".3" stroke-dasharray=".6 1.4"/>` +
+    (d.totalCli ? d.faixas.filter(f => f.n).map(f => { const len = (f.n / d.totalCli) * C; const s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${f.c}" stroke-width="4.5" stroke-dasharray="${Math.max(len - 0.7, 0)} ${C}" stroke-dashoffset="${-off}"/>`; off += len; return s; }).join('') : '');
+  const legenda = d.faixas.map(f => `<div><i style="background:${f.c};box-shadow:0 0 8px ${f.c}"></i><span>${f.l}</span><span class="n">${f.n}</span><span class="p">${d.totalCli ? Math.round((f.n / d.totalCli) * 100) : 0}%</span></div>`).join('') +
+    `<div class="tot-line"><i></i><span>Total de clientes</span><span class="n">${d.totalCli}</span><span class="p"></span></div>`;
+
+  // Recebimento
+  const pr = d.previsto || 1;
+  const partes = [
+    { l: 'RECEBIDO', v: d.recebido, c: 'linear-gradient(90deg,#3E74E8,#6F9FFF)', dot: '#6F9FFF' },
+    { l: 'A RECEBER', v: d.aReceber, c: '#2B3A66', dot: '#4A5C94' },
+    { l: 'VENCIDO', v: d.vencido, c: '#FF6B7A', dot: '#FF6B7A' },
+  ];
+  const recPct = d.previsto ? (d.recebido / d.previsto) * 100 : 0;
+
+  // Totais do ano
+  const soma = k => d.anoStats.reduce((s, x) => s + x[k], 0);
+  const tP = soma('previsto'), tR = soma('recebido'), tV = soma('vencido');
+
+  body.innerHTML = `
+  <section class="vc-kpis">${kpis.map((k, i) => `
+    <article class="is-card vc-k" ${k.go ? `data-go="${k.go}" tabindex="0" role="button" aria-label="${k.l}: ver cobranças"` : ''} ${k.tip ? `title="${k.tip}"` : ''}>
+      <div class="h"><span class="is-mono">${k.code}</span><span class="is-chip is-chip--${k.chip[0]}">${k.chip[1]}</span></div>
+      <span class="t">${k.l}</span><div class="v">${k.v}</div>${sparkSVG(k.s, k.cor, 'spk' + i)}<div class="f">${esc(k.f)}</div>
+    </article>`).join('')}
+  </section>
+  <div class="vc-row">
+    <section class="is-card" aria-labelledby="h-saude">
+      <div class="ch"><div><span class="is-mono">MOD/02 · SAÚDE</span><h2 id="h-saude">Saúde da carteira</h2><p>Clientes ativos por situação de pagamento, hoje</p></div><span class="is-chip is-chip--${d.saude[1]}">${d.saude[0]}</span></div>
+      <div class="vc-health">
+        <div class="vc-donut"><svg viewBox="0 0 42 42" role="img" aria-label="${d.faixas.map(f => `${f.l}: ${f.n}`).join(', ')}">${donut}</svg><div class="c"><b>${d.totalCli ? Math.round(d.emDiaPct) + '%' : '—'}</b><span class="is-mono">EM DIA</span></div></div>
+        <div class="vc-leg">${legenda}</div>
+      </div>
+    </section>
+    <section class="is-card" aria-labelledby="h-rec">
+      <div class="ch"><div><span class="is-mono">MOD/03 · RECEBIMENTO</span><h2 id="h-rec">Recebimento do período</h2><p>Quanto da previsão de ${esc(per.label)} já entrou</p></div><span class="is-chip is-chip--nt">META ${META_RECEBIMENTO}%</span></div>
+      ${vazio ? '<div class="vc-empty"><b>—</b><span>Sem cobranças neste período</span></div>' : `
+      <div class="vc-rec"><b>${pctBR(recPct)}</b><span>${brl0(d.recebido)} de ${brl0(d.previsto)}</span></div>
+      <div class="vc-bar" role="img" aria-label="Recebido ${pctBR((d.recebido / pr) * 100)}, a receber ${pctBR((d.aReceber / pr) * 100)}, vencido ${pctBR((d.vencido / pr) * 100)} da previsão">${partes.map(p => `<i style="width:0;background:${p.c}" data-w="${(p.v / pr) * 100}"></i>`).join('')}<span class="meta" style="left:${META_RECEBIMENTO}%"></span></div>
+      <div class="vc-ticks is-mono"><span style="left:0;transform:none">0%</span><span class="g" style="left:${META_RECEBIMENTO}%">▲ META</span><span style="right:0;left:auto;transform:none">100%</span></div>
+      <div class="vc-parts">${partes.map(p => `<div><small class="is-mono"><i style="background:${p.dot}"></i>${p.l}</small><strong>${brl0(p.v)}</strong><em>${pctBR((p.v / pr) * 100)} da previsão</em></div>`).join('')}</div>`}
+    </section>
+  </div>
+  <section class="is-card" aria-labelledby="h-evo">
+    <div class="ch">
+      <div><span class="is-mono">MOD/04 · CONSOLIDADO ${d.ano}</span><h2 id="h-evo">Evolução financeira</h2><p>Previsto, recebido e vencido mês a mês</p></div>
+      <div class="vc-lg is-mono"><span><i style="background:#2B3A66"></i>PREVISTO</span><span><i style="background:#6F9FFF"></i>RECEBIDO</span><span><i style="background:#FF6B7A"></i>VENCIDO</span></div>
+    </div>
+    <div class="vc-tot">${[['PREVISTO/ANO', brl0(tP)], ['RECEBIDO/ANO', brl0(tR)], ['VENCIDO/ANO', brl0(tV)], ['TAXA DE RECEB.', tP ? pctBR((tR / tP) * 100) : '—']].map(t => `<div><span class="is-mono">${t[0]}</span><strong>${t[1]}</strong></div>`).join('')}</div>
+    <div class="vc-fig"><svg id="vcChart" role="img" aria-label="Previsto, recebido e vencido por mês em ${d.ano}"></svg><div class="vc-tip" id="vcTip"></div></div>
+    ${d.ano === thisMonth().slice(0, 4) ? `<p class="vc-note is-mono">${MESES[new Date().getMonth()]} = PARCIAL ATÉ HOJE</p>` : ''}
+  </section>`;
+
+  requestAnimationFrame(() => requestAnimationFrame(() => $$('.vc-bar i', body).forEach(i => (i.style.width = i.dataset.w + '%'))));
+  S.vcChartData = d;
+  drawChart();
+}
+
+function drawChart() {
+  const svg = $('#vcChart'), d = S.vcChartData; if (!svg || !d) return;
+  const W = svg.clientWidth, H = svg.clientHeight; if (!W) return;
+  const P = d.anoStats.map(s => s.previsto), R = d.anoStats.map(s => s.recebido), V = d.anoStats.map(s => s.vencido);
+  const narrow = W < 520, l = narrow ? 8 : 58, r = 8, t = 10, b = 28, iw = W - l - r, ih = H - t - b;
+  const maxV = Math.max(1, ...P, ...R, ...V);
+  const mag = Math.pow(10, Math.floor(Math.log10(maxV)));
+  const stepY = [1, 2, 2.5, 5, 10].map(x => x * mag / 2).find(s => maxV / s <= 5) || mag;
+  const max = Math.ceil(maxV / stepY) * stepY;
+  const y = v => t + ih - (v / max) * ih, step = iw / 12, bw = Math.min(step * 0.3, 16);
+  const curMes = d.ano === thisMonth().slice(0, 4) ? new Date().getMonth() : -1;
+  const fmtK = v => v >= 1e6 ? (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + 'M' : v >= 1e3 ? (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + 'K' : String(v);
+  let g = '<defs><linearGradient id="rb" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8DB3FF"/><stop offset="1" stop-color="#3E74E8" stop-opacity=".55"/></linearGradient><linearGradient id="va" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#FF6B7A" stop-opacity=".25"/><stop offset="1" stop-color="#FF6B7A" stop-opacity="0"/></linearGradient><filter id="gl"><feGaussianBlur stdDeviation="3"/></filter></defs>';
+  for (let v = 0; v <= max + 1e-6; v += stepY) {
+    g += `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="#1E2A4D"${v ? ' stroke-dasharray="2 4"' : ''}/>`;
+    if (!narrow) g += `<text x="${l - 10}" y="${y(v) + 4}" fill="#8FA6D6" font-size="10.5" font-family="JetBrains Mono,monospace" text-anchor="end">${v ? fmtK(v) : '0'}</text>`;
+  }
+  MESES_CURTO.forEach((m, i) => {
+    const cx = l + step * i + step / 2, part = i === curMes;
+    if (P[i]) g += `<rect x="${cx - bw - 1}" y="${y(P[i])}" width="${bw}" height="${ih + t - y(P[i])}" rx="2" fill="#2B3A66"/>`;
+    if (R[i]) g += `<rect x="${cx + 1}" y="${y(R[i])}" width="${bw}" height="${ih + t - y(R[i])}" rx="2" fill="url(#rb)"${part ? ' opacity=".5" stroke="#6F9FFF" stroke-dasharray="3 3"' : ''}/>`;
+    g += `<text x="${cx}" y="${H - 8}" fill="${part ? '#6F9FFF' : '#8FA6D6'}" font-size="10.5" font-family="JetBrains Mono,monospace" text-anchor="middle">${narrow ? m[0] : m.toUpperCase()}</text>`;
+  });
+  const pts = V.map((v, i) => [l + step * i + step / 2, y(v)]), pl = pts.map(p => p.join(',')).join(' ');
+  g += `<polygon points="${pts[0][0]},${t + ih} ${pl} ${pts[11][0]},${t + ih}" fill="url(#va)"/>`;
+  g += `<polyline points="${pl}" fill="none" stroke="#FF6B7A" stroke-width="3" opacity=".5" filter="url(#gl)"/><polyline points="${pl}" fill="none" stroke="#FF6B7A" stroke-width="1.8" stroke-linejoin="round"/>`;
+  g += pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#0A1022" stroke="#FF6B7A" stroke-width="1.6"/>`).join('');
+  g += `<line id="vcCur" x1="0" x2="0" y1="${t}" y2="${t + ih}" stroke="#6F9FFF" stroke-dasharray="2 3" opacity="0"/>`;
+  MESES_CURTO.forEach((m, i) => { g += `<rect x="${l + step * i}" y="${t}" width="${step}" height="${ih}" fill="transparent" data-i="${i}"/>`; });
+  svg.innerHTML = g;
+}
+new ResizeObserver(() => drawChart()).observe($('#vcBody'));
+$('#vcBody').addEventListener('mousemove', e => {
+  const svg = $('#vcChart'), tip = $('#vcTip'); if (!svg || !svg.contains(e.target)) return;
+  const i = e.target.dataset?.i, cur = $('#vcCur');
+  if (i === undefined) { tip.style.opacity = 0; return; }
+  const d = S.vcChartData, n = +i, s = d.anoStats[n], bb = e.target.getBBox();
+  cur.setAttribute('x1', bb.x + bb.width / 2); cur.setAttribute('x2', bb.x + bb.width / 2); cur.setAttribute('opacity', 1);
+  const parcial = d.ano === thisMonth().slice(0, 4) && n === new Date().getMonth();
+  tip.innerHTML = `<b>${MESES[n]}/${d.ano}${parcial ? ' · PARCIAL' : ''}</b><br>Previsto ${brl(s.previsto)}<br>Recebido ${brl(s.recebido)} · ${pctBR(s.previsto ? (s.recebido / s.previsto) * 100 : 0)}<br>Vencido ${brl(s.vencido)}`;
+  const box = svg.getBoundingClientRect(); let x = e.clientX - box.left + 16; if (x > box.width - 230) x -= 250;
+  tip.style.left = x + 'px'; tip.style.top = Math.max(0, e.clientY - box.top - 50) + 'px'; tip.style.opacity = 1;
+});
+$('#vcBody').addEventListener('mouseleave', () => { const tip = $('#vcTip'), c = $('#vcCur'); if (tip) tip.style.opacity = 0; if (c) c.setAttribute('opacity', 0); }, true);
+// Clique nos KPIs: abre Cobranças já filtrado
+$('#vcBody').addEventListener('click', e => kpiGo(e.target.closest('[data-go]')));
+$('#vcBody').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-go]')) { e.preventDefault(); kpiGo(e.target); } });
+function kpiGo(el) {
+  if (!el) return;
+  const per = periodo(), mesInteiro = per.ini.endsWith('-01') && per.fim === monthEnd(per.ym);
+  $('#cobCliente').value = ''; $('#cobSearch').value = '';
+  $('#cobStatus').value = el.dataset.go === 'previsto' ? '' : el.dataset.go;
+  $('#cobMonth').value = mesInteiro ? per.ym : '';
+  S.calMonth = per.ym;
+  renderCobrancas(); go('Cobranças'); $('[data-view="lista"]').click();
+  if (!mesInteiro) toast('Período personalizado: a lista mostra todos os meses. Use o filtro de mês se precisar.');
+}
+
+/* ---------- seletor de período + calendário ---------- */
+$$('.vc-per [data-per]').forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation();
+  if (b.dataset.per === 'custom') return abrirCalendario();
+  fecharCalendario(); S.periodo = { tipo: b.dataset.per }; renderDashboard();
+}));
+const cal = $('#vcCal');
+let calSel = null; // { ini, fim, mes }
+function abrirCalendario() {
+  const p = periodo();
+  calSel = { ini: S.periodo.tipo === 'custom' ? p.ini : null, fim: S.periodo.tipo === 'custom' ? p.fim : null, mes: p.ym };
+  cal.hidden = false; $('#perCustom').setAttribute('aria-expanded', 'true'); renderCalendario();
+}
+function fecharCalendario() { cal.hidden = true; $('#perCustom').setAttribute('aria-expanded', 'false'); }
+function renderCalendario() {
+  const meses = [calSel.mes, shiftMonth(calSel.mes, 1)];
+  const mesHTML = ym => {
+    const [y, m] = ym.split('-').map(Number); const first = new Date(y, m - 1, 1).getDay(), dias = new Date(y, m, 0).getDate();
+    let h = `<div class="cal-m"><div class="cal-t">${monthLabel(ym).replace(/^./, x => x.toUpperCase())}</div><div class="cal-g">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<span class="cal-dow">${x}</span>`).join('')}`;
+    for (let i = 0; i < first; i++) h += '<span></span>';
+    for (let dd = 1; dd <= dias; dd++) {
+      const iso = `${ym}-${pad(dd)}`, a = calSel.ini, b = calSel.fim || calSel.ini;
+      const cls = [iso === today() ? 'hoje' : '', a && iso >= a && b && iso <= b ? 'in' : '', iso === a ? 'ini' : '', iso === (calSel.fim || '') ? 'fim' : ''].join(' ');
+      h += `<button type="button" class="cal-d ${cls}" data-d="${iso}" aria-label="${fmtDate(iso)}" aria-pressed="${iso === a || iso === calSel.fim}">${dd}</button>`;
+    }
+    return h + '</div></div>';
+  };
+  const resumo = calSel.ini ? `${fmtDate(calSel.ini)} → ${calSel.fim ? fmtDate(calSel.fim) : 'escolha o fim'}` : 'Escolha a data inicial';
+  cal.innerHTML = `<div class="cal-head"><button type="button" class="vc-icon" data-nav="-1" aria-label="Mês anterior">${ico('voltar')}</button><span class="is-mono">PERÍODO PERSONALIZADO</span><button type="button" class="vc-icon" data-nav="1" aria-label="Próximo mês" style="transform:scaleX(-1)">${ico('voltar')}</button></div>
+    <div class="cal-ms">${meses.map(mesHTML).join('')}</div>
+    <div class="cal-foot"><span class="is-mono" id="calResumo">${resumo}</span><div class="btnrow"><button type="button" data-cal="cancel">Cancelar</button><button type="button" class="primary" data-cal="ok" ${calSel.ini && calSel.fim ? '' : 'disabled'}>Aplicar</button></div></div>`;
+}
+cal.addEventListener('click', e => {
+  e.stopPropagation();
+  const nav = e.target.closest('[data-nav]'); if (nav) { calSel.mes = shiftMonth(calSel.mes, +nav.dataset.nav); return renderCalendario(); }
+  const dia = e.target.closest('[data-d]');
+  if (dia) {
+    const v = dia.dataset.d;
+    if (!calSel.ini || calSel.fim) { calSel.ini = v; calSel.fim = null; }
+    else if (v < calSel.ini) { calSel.fim = calSel.ini; calSel.ini = v; }
+    else calSel.fim = v;
+    return renderCalendario();
+  }
+  const act = e.target.closest('[data-cal]')?.dataset.cal;
+  if (act === 'cancel') fecharCalendario();
+  if (act === 'ok' && calSel.ini && calSel.fim) { S.periodo = { tipo: 'custom', ini: calSel.ini, fim: calSel.fim }; fecharCalendario(); renderDashboard(); }
+});
+document.addEventListener('click', e => { if (!cal.hidden && !e.target.closest('#vcCal') && !e.target.closest('#perCustom')) fecharCalendario(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !cal.hidden) { fecharCalendario(); $('#perCustom').focus(); } });
+
 const exportDashXlsx = () => {
-  const ym = dashMonth.value || thisMonth(); const year = ym.slice(0, 4);
-  const rows = MESES.map((l, i) => { const s = monthStats(`${year}-${pad(i + 1)}`); return [`${l}/${year}`, s.previsto, s.recebido, s.vencido]; });
-  downloadXlsx(`dashboard-${year}.xlsx`, ['Mês', 'Previsto (R$)', 'Recebido (R$)', 'Vencido (R$)'], rows).catch(fail);
+  const d = calcCarteira();
+  const rows = MESES.map((l, i) => { const s = d.anoStats[i]; return [`${l}/${d.ano}`, s.previsto, s.recebido, s.vencido]; });
+  downloadXlsx(`visao-da-carteira-${d.ano}.xlsx`, ['Mês', 'Previsto (R$)', 'Recebido (R$)', 'Vencido (R$)'], rows).catch(fail);
 };
 
 /* ====================== CLIENTES ====================== */
@@ -771,23 +1008,27 @@ setDashView(S.dashView);
 const agora = () => new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const pct1 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
 function relatorioFinanceiro() {
-  const ym = dashMonth.value || thisMonth(); const year = ym.slice(0, 4);
-  const r = dashResumo(ym);
-  const linhas = MESES.map((l, i) => { const s = monthStats(`${year}-${pad(i + 1)}`); return `${l.padEnd(5)}${brl(s.previsto).padStart(15)}${brl(s.recebido).padStart(15)}${brl(s.vencido).padStart(15)}`; });
+  const d = calcCarteira();
+  const linhas = MESES.map((l, i) => { const s = d.anoStats[i]; return `${l.padEnd(5)}${brl0(s.previsto).padStart(14)}${brl0(s.recebido).padStart(14)}${brl0(s.vencido).padStart(14)}`; });
+  const pr = d.previsto || 1;
   return [
-    'RELATÓRIO FINANCEIRO · IDEAL SALES',
-    `Período: ${monthLabel(ym)}`,
+    'VISÃO DA CARTEIRA · IDEAL SALES',
+    `Período: ${d.per.label}`,
     `Gerado em: ${agora()}`,
     '',
-    'RESUMO',
-    `Carteira mensal ativa: ${brl(r.carteira)} (${r.ativos.length} contratos ativos)`,
-    `Previsão de recebimento: ${brl(r.m.previsto)}`,
-    `Recebido: ${brl(r.m.recebido)} (${r.pct}% do previsto)`,
-    `Vencido até o fim do período: ${brl(r.vencidoAte)}`,
-    `Saúde da carteira: ${r.saude} · ${pct1(r.tx)} em atraso`,
+    'INDICADORES',
+    `Carteira mensal ativa: ${brl0(d.carteira)} (${d.ativos.length} contratos ativos${d.varCarteira == null ? '' : `, ${d.varCarteira >= 0 ? '+' : '-'}${pctBR(Math.abs(d.varCarteira))} vs mês anterior`})`,
+    `Previsão de recebimento: ${brl0(d.previsto)} (${d.boletos} boletos)`,
+    `Total recebido: ${brl0(d.recebido)} (${pctBR((d.recebido / pr) * 100)} da previsão · meta ${META_RECEBIMENTO}%)`,
+    `A receber no prazo: ${brl0(d.aReceber)}`,
+    `Vencido: ${brl0(d.vencido)} (${d.clientesVencidos} clientes)`,
     '',
-    `EVOLUÇÃO ${year}`,
-    `${'MÊS'.padEnd(5)}${'PREVISTO'.padStart(15)}${'RECEBIDO'.padStart(15)}${'VENCIDO'.padStart(15)}`,
+    `SAÚDE DA CARTEIRA: ${d.saude[0]} · ${Math.round(d.emDiaPct)}% em dia`,
+    ...d.faixas.map(f => `${f.l}: ${f.n}`),
+    `Total de clientes: ${d.totalCli}`,
+    '',
+    `EVOLUÇÃO ${d.ano}`,
+    `${'MÊS'.padEnd(5)}${'PREVISTO'.padStart(14)}${'RECEBIDO'.padStart(14)}${'VENCIDO'.padStart(14)}`,
     ...linhas,
   ].join('\n');
 }
@@ -918,7 +1159,7 @@ async function showApp(session) {
   $('#userEmail').textContent = nome || session.user.email;
   $('#avatar').textContent = initials(nome || session.user.email);
   $('#boot').hidden = true; $('#login').hidden = true; $('#app').hidden = false;
-  if (!started) { started = true; try { await loadAll(); renderAll(); } catch (e) { fail(e); } }
+  if (!started) { started = true; renderDashboard(); await refresh(); }
 }
 function showLogin() {
   started = false; S.user = null;
