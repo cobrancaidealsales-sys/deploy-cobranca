@@ -92,13 +92,31 @@
 </section>
 
 <section class="screen" data-name="Clientes">
-  <div class="header"><div><h1>Clientes</h1><p>Cadastro, contratos, contatos e situação financeira.</p></div>
-  <div class="btnrow"><button id="cliTemplate"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Modelo XLSX</button><button id="cliImport"><svg class="ico" aria-hidden="true"><use href="#i-upload"/></svg> Importar planilha</button><input type="file" id="cliFile" accept=".xlsx" hidden><button disabled title="Em breve"><svg class="ico" aria-hidden="true"><use href="#i-sincronizar"/></svg> Sincronizar CRM</button><button class="primary" id="cliNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Novo cliente</button></div></div>
-  <div class="panel"><div class="toolbar"><label class="search"><svg class="ico" aria-hidden="true"><use href="#i-buscar"/></svg><input id="cliSearch" placeholder="Empresa, CNPJ ou contrato"></label>
-  <label class="filter">STATUS<select id="cliStatus"><option value="">Todos</option><option value="ativo">Ativo</option><option value="inadimplente">Inadimplente</option><option value="cadastro_incompleto">Cadastro incompleto</option><option value="cancelado">Cancelado</option></select></label>
-  <label class="filter">PIPELINE<select id="cliPipe"><option value="">Todos</option><option value="onboarding">Onboarding</option><option value="customer_success">Customer Success</option></select></label></div>
-  <div style="overflow:auto"><table><thead><tr><th>CLIENTE</th><th>CNPJ</th><th>PLANO</th><th>CONTRATO</th><th>STATUS</th><th>SAÚDE FINANCEIRA</th><th>AÇÕES</th></tr></thead><tbody id="cliBody"></tbody></table></div></div>
-  <div class="panel" id="cliDetail" hidden></div>
+<div class="vc cl">
+  <div class="vc-top">
+    <div>
+      <div class="vc-crumb is-mono"><span id="clCode">IS/CLI-0000</span><span>·</span><span class="vc-live cl-live"><i></i>CARTEIRA ATIVA</span></div>
+      <h1>Clientes</h1>
+    </div>
+    <div class="vc-actions">
+      <button class="vc-btn" id="cliTemplate"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>Modelo XLSX</span></button>
+      <button class="vc-btn" id="cliImport"><svg class="ico" aria-hidden="true"><use href="#i-upload"/></svg><span>Importar planilha</span></button><input type="file" id="cliFile" accept=".xlsx" hidden>
+      <button class="vc-btn" disabled title="Em breve"><svg class="ico" aria-hidden="true"><use href="#i-sincronizar"/></svg><span>Sincronizar CRM</span></button>
+      <button class="vc-btn primary" id="cliNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg><span>Novo cliente</span></button>
+    </div>
+  </div>
+  <section class="is-card" aria-labelledby="h-cli">
+    <div class="tc-logh"><div><span class="is-mono">MOD/01 · CARTEIRA</span><h2 id="h-cli">Lista de clientes</h2></div><span class="is-mono" id="clCount"></span></div>
+    <div class="tc-filters cl-filters">
+      <label class="tc-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="cliSearch" type="search" placeholder="Buscar por nome, CNPJ ou contrato" aria-label="Buscar por nome, CNPJ ou contrato"></label>
+      <select id="cliStatus" class="cl-sel" aria-label="Filtrar por status"><option value="">TODOS OS STATUS</option><option value="ativo">ATIVO</option><option value="renovacao">RENOVAÇÃO</option><option value="cancelado">CANCELADO</option><option value="churn_financeiro">CHURN FINANCEIRO</option></select>
+      <select id="cliTag" class="cl-sel" aria-label="Filtrar por tag"><option value="">TODAS AS TAGS</option><option value="adimplente">ADIMPLENTE</option><option value="inadimplente">INADIMPLENTE</option><option value="ouvidoria">OUVIDORIA</option><option value="incubadora">INCUBADORA</option><option value="juridico">JURÍDICO</option></select>
+    </div>
+    <div class="cl-sortbar" id="clSortBar" role="group" aria-label="Ordenar lista"></div>
+    <div class="tc-tbl"><table class="cl-tbl"><thead><tr id="clHead"></tr></thead><tbody id="cliBody"></tbody></table></div>
+    <p class="cl-foot is-mono">Clique no título da coluna para ordenar · no cliente para ver detalhes</p>
+  </section>
+</div>
 </section>
 
 <section class="screen" data-name="Cobranças">
@@ -134,6 +152,7 @@
 </section>
 </main></div>
 
+<dialog class="cl-dlg" id="clDlg" aria-labelledby="clDlgTitle"></dialog>
 <div class="toasts" id="toasts"></div>
 <script type="module" src="assets/app.js"></script>
 </body></html>

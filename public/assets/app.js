@@ -47,7 +47,9 @@ const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLow
 function toast(msg, type = '') {
   const t = document.createElement('div');
   t.className = 'toast ' + type; t.textContent = msg;
-  $('#toasts').append(t); setTimeout(() => t.remove(), type === 'err' ? 7000 : 3500);
+  const dlgAberto = document.querySelector('#clDlg');
+  const box = dlgAberto && dlgAberto.open ? (dlgAberto.querySelector('.toasts') || dlgAberto.appendChild(Object.assign(document.createElement('div'), { className: 'toasts' }))) : $('#toasts');
+  box.append(t); setTimeout(() => t.remove(), type === 'err' ? 7000 : 3500);
 }
 function fail(err) { console.error(err); toast('Erro: ' + (err?.message || err), 'err'); }
 
@@ -67,7 +69,7 @@ const L = {
 const opts = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(Array.isArray(v) ? v[0] : v)}</option>`).join('');
 
 /* ====================== estado / dados ====================== */
-const S = { clientes: [], parcelas: [], tentativas: [], acordos: [], cancelamentos: [], user: null, selCliente: null, selAcordo: null, calMonth: thisMonth() };
+const S = { clientes: [], parcelas: [], tentativas: [], acordos: [], cancelamentos: [], contatos: [], user: null, selCliente: null, selAcordo: null, calMonth: thisMonth() };
 const cliById = id => S.clientes.find(c => c.id === id) || { nome: '(cliente removido)' };
 const effStatus = p => (p.status === 'pago' ? 'pago' : p.vencimento < today() ? 'vencido' : p.status);
 
@@ -81,14 +83,15 @@ async function fetchAll(table, select = '*', order = 'created_at') {
   }
 }
 async function loadAll() {
-  const [c, p, t, a, ca] = await Promise.all([
+  const [c, p, t, a, ca, k] = await Promise.all([
     fetchAll('clientes', '*', 'nome'),
     fetchAll('parcelas', '*', 'vencimento'),
     fetchAll('tentativas', '*', 'created_at'),
     fetchAll('acordos', '*, acordo_parcelas(*)', 'created_at'),
     fetchAll('cancelamentos', '*', 'created_at'),
+    fetchAll('cliente_contatos', '*', 'created_at'),
   ]);
-  S.clientes = c; S.parcelas = p; S.tentativas = t; S.acordos = a; S.cancelamentos = ca;
+  S.clientes = c; S.parcelas = p; S.tentativas = t; S.acordos = a; S.cancelamentos = ca; S.contatos = k;
   S.acordos.forEach(x => x.acordo_parcelas.sort((m, n) => m.numero - n.numero));
 }
 async function refresh(msg) {
@@ -120,7 +123,8 @@ function modal({ title, body, wide = false, actions = [] }) {
     foot.append(b);
   }
   if (!actions.length) foot.remove();
-  document.body.append(bg);
+  // com a ficha do cliente aberta (<dialog> na camada superior), a janela precisa ficar dentro dela
+  const dlgAberto = $('#clDlg'); (dlgAberto && dlgAberto.open ? dlgAberto : document.body).append(bg);
   setTimeout(() => $('input,select,textarea', $('section', bg))?.focus(), 30);
   return bg;
 }
@@ -218,7 +222,7 @@ function monthStats(ym) {
 // Contrato ativo no mês: começou até o fim do mês, ainda não terminou e o cliente não está cancelado
 function contratosAtivos(ym) {
   const ini = ym + '-01', fim = monthEnd(ym);
-  return S.clientes.filter(c => c.status !== 'cancelado' && (!c.inicio_contrato || (c.inicio_contrato <= fim && addMonths(c.inicio_contrato, c.prazo_meses || 12) > ini)));
+  return S.clientes.filter(c => c.status !== 'cancelado' && c.status !== 'churn_financeiro' && (!c.inicio_contrato || (c.inicio_contrato <= fim && addMonths(c.inicio_contrato, c.prazo_meses || 12) > ini)));
 }
 const carteiraMes = ym => contratosAtivos(ym).reduce((s, c) => s + num(c.valor_parcela), 0);
 const ultimos12 = ym => Array.from({ length: 12 }, (_, i) => shiftMonth(ym, i - 11));
@@ -246,7 +250,7 @@ function calcCarteira() {
     { k: 'ate90', l: 'Atraso de 31 a 90 dias', c: '#FF9A5C', n: 0 },
     { k: 'mais90', l: 'Inadimplentes (+90 dias)', c: '#FF6B7A', n: 0 },
   ];
-  for (const c of S.clientes.filter(c => c.status !== 'cancelado')) {
+  for (const c of S.clientes.filter(c => c.status !== 'cancelado' && c.status !== 'churn_financeiro')) {
     const atrasadas = S.parcelas.filter(p => p.cliente_id === c.id && effStatus(p) === 'vencido');
     const dias = atrasadas.length ? Math.max(...atrasadas.map(p => diasEntre(p.vencimento, hoje))) : 0;
     faixas[dias === 0 ? 0 : dias <= 30 ? 1 : dias <= 90 ? 2 : 3].n++;
@@ -483,106 +487,334 @@ const exportDashXlsx = () => {
   downloadXlsx(`visao-da-carteira-${d.ano}.xlsx`, ['Mês', 'Previsto (R$)', 'Recebido (R$)', 'Vencido (R$)'], rows).catch(fail);
 };
 
-/* ====================== CLIENTES ====================== */
-['#cliSearch', '#cliStatus', '#cliPipe'].forEach(s => $(s).addEventListener('input', () => renderClientes()));
+/* ====================== CLIENTES (lista + ficha em modal) ====================== */
+// Janela de renovação: contratos vigentes a até N dias da data de renovação ficam com status "Renovação"
+const JANELA_RENOVACAO_DIAS = 60;
 const vencidasDe = id => S.parcelas.filter(p => p.cliente_id === id && effStatus(p) === 'vencido');
-function saude(c) {
-  if (c.status === 'cadastro_incompleto') return badge('Aguardando dados', 'gray');
-  if (c.status === 'cancelado') return badge('Cancelado', 'gray');
+const STATUS_CONTRATO = {
+  ativo: { l: 'Ativo', c: '#4ADEDE', ord: 0 },
+  renovacao: { l: 'Renovação', c: '#6F9FFF', ord: 1 },
+  cancelado: { l: 'Cancelado', c: '#8FA6D6', ord: 2 },
+  churn_financeiro: { l: 'Churn financeiro', c: '#FF6B7A', ord: 3 },
+};
+const TAGS_ESP = {
+  ouvidoria: { l: 'Ouvidoria', c: '#A28BFF' },
+  incubadora: { l: 'Incubadora', c: '#3DDC97' },
+  juridico: { l: 'Jurídico', c: '#F5C451' },
+};
+const encerrado = c => c.status === 'cancelado' || c.status === 'churn_financeiro';
+const dataRenovacao = c => (encerrado(c) || !c.inicio_contrato ? null : addMonths(c.inicio_contrato, c.prazo_meses || 12));
+function statusContrato(c) {
+  if (c.status === 'cancelado') return 'cancelado';
+  if (c.status === 'churn_financeiro') return 'churn_financeiro';
+  const r = dataRenovacao(c);
+  return r && diasEntre(today(), r) <= JANELA_RENOVACAO_DIAS ? 'renovacao' : 'ativo';
+}
+const selo = (txt, cor, extra = '') => `<span class="cl-selo" style="color:${cor};border-color:${alfa(cor, .33)};background:${alfa(cor, .08)}"${extra}>${esc(txt)}</span>`;
+const fmtCnpj = v => { const d = String(v || '').replace(/\D/g, ''); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : (v || '—'); };
+const fmtContrato = v => { const s = String(v || '').trim(); return /^\d+$/.test(s) ? s.padStart(8, '0') : (s || '—'); };
+const fmtPlano = v => (!v ? '—' : /ideal sales/i.test(v) ? v : `${v} - Ideal Sales`);
+const fmtPct = v => (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
+const codigoCli = c => 'CLI-' + String(c.codigo ?? 0).padStart(4, '0');
+const liquida = c => num(c.valor_parcela) * (1 - num(c.retencao_percentual) / 100);
+function tagsCliente(c) {
   const n = vencidasDe(c.id).length;
-  return n ? badge(`${n} parcela${n > 1 ? 's' : ''}`, 'red') : badge('Adimplente', 'green');
+  const ad = n ? selo(`Inadimplente · ${n} parcela${n > 1 ? 's' : ''}`, '#FF6B7A') : selo('Adimplente', '#4ADEDE');
+  return ad + (c.tags_especiais || []).filter(t => TAGS_ESP[t]).map(t => selo(TAGS_ESP[t].l, TAGS_ESP[t].c)).join('');
 }
-function renderClientes() {
-  const q = norm($('#cliSearch').value), st = $('#cliStatus').value, pp = $('#cliPipe').value;
-  const list = S.clientes.filter(c => (!st || c.status === st) && (!pp || c.pipeline === pp) && (!q || [c.nome, c.cnpj, c.contrato].some(v => norm(v).includes(q))));
-  $('#cliBody').innerHTML = list.length ? list.map(c => {
-    const [sl, sc] = L.cliStatus[c.status] || [c.status, ''];
-    return `<tr class="clickable ${S.selCliente === c.id ? 'selected' : ''}" data-id="${c.id}"><td><strong>${esc(c.nome)}</strong><span class="sub">${esc([L.pipeline[c.pipeline], c.observacao].filter(Boolean).join(' · '))}</span></td><td>${esc(c.cnpj || '—')}</td><td>${esc(c.plano || '—')}</td><td>${esc(c.contrato || '—')}</td><td>${badge(sl, sc)}</td><td>${saude(c)}</td><td><div class="acts"><button class="action" data-edit title="Editar">${ico('editar')}</button><button class="action" data-del title="Excluir">${ico('excluir')}</button></div></td></tr>`;
-  }).join('') : `<tr><td colspan="7" class="empty">Nenhum cliente encontrado.</td></tr>`;
-  renderClienteDetail();
-}
-$('#cliBody').addEventListener('click', e => {
-  const tr = e.target.closest('tr[data-id]'); if (!tr) return;
-  const c = S.clientes.find(x => x.id === tr.dataset.id);
-  if (e.target.closest('[data-edit]')) return clienteForm(c);
-  if (e.target.closest('[data-del]')) {
-    if (confirmDel(`Excluir o cliente "${c.nome}"? Parcelas, tentativas, acordos e cancelamentos dele também serão apagados.`))
-      run(sb.from('clientes').delete().eq('id', c.id), 'Cliente excluído');
-    return;
+
+// ---------- lista ----------
+S.cl = { sort: 'cliente', dir: 1 };
+const COLS = [
+  { k: 'cliente', l: 'Cliente' }, { k: 'contrato', l: 'Contrato' }, { k: 'plano', l: 'Plano / mensalidade' },
+  { k: 'status', l: 'Status' }, { k: 'tags', l: 'Tags' }, { k: 'renovacao', l: 'Renovação' },
+];
+const collator = new Intl.Collator('pt-BR', { sensitivity: 'base' });
+function compara(a, b, k) {
+  switch (k) {
+    case 'contrato': return (parseInt(String(a.contrato || '').replace(/\D/g, '')) || 0) - (parseInt(String(b.contrato || '').replace(/\D/g, '')) || 0);
+    case 'plano': return num(a.valor_parcela) - num(b.valor_parcela);
+    case 'status': return STATUS_CONTRATO[statusContrato(a)].ord - STATUS_CONTRATO[statusContrato(b)].ord || collator.compare(a.nome, b.nome);
+    case 'tags': return vencidasDe(a.id).length - vencidasDe(b.id).length || (a.tags_especiais || []).length - (b.tags_especiais || []).length;
+    default: return collator.compare(a.nome, b.nome);
   }
-  S.selCliente = c.id; renderClientes();
-  $('#cliDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-});
-function renderClienteDetail() {
-  const box = $('#cliDetail');
-  const c = S.clientes.find(x => x.id === S.selCliente);
-  if (!c) { box.hidden = true; return; }
-  const ps = S.parcelas.filter(p => p.cliente_id === c.id);
-  const aberto = ps.filter(p => p.status !== 'pago').reduce((s, p) => s + num(p.valor), 0);
-  const pago = ps.filter(p => p.status === 'pago').reduce((s, p) => s + num(p.valor), 0);
-  const item = (k, v) => `<div><small>${k}</small><b>${esc(v)}</b></div>`;
-  box.hidden = false;
-  box.innerHTML = `<div class="panelhead"><div><h2>Cadastro do cliente · ${esc(c.nome)}</h2><p>${ps.length} parcelas cadastradas · contrato de ${c.prazo_meses} meses${c.inicio_contrato ? ' desde ' + fmtDate(c.inicio_contrato) : ''}.</p></div>
-  <div class="btnrow"><button data-a="parcelas">${ico('cobrancas')} Ver parcelas</button><button data-a="gerar">${ico('adicionar')} Gerar parcelas</button><button data-a="tentativa">${ico('telefone')} Registrar tentativa</button><button data-a="editar">${ico('editar')} Editar cadastro</button></div></div>
-  <div class="detailstrip">${item('NOME', c.nome)}${item('CNPJ', c.cnpj || '—')}${item('PLANO', c.plano || '—')}${item('CONTRATO', c.contrato || '—')}${item('STATUS', (L.cliStatus[c.status] || [c.status])[0])}${item('RETENÇÃO', c.retencao ? 'Sim' : 'Não')}${item('SIMPLES NACIONAL', c.simples_nacional ? 'Sim' : 'Não')}${item('RECEBÍVEIS EM ABERTO', brl(aberto))}${item('VALOR PAGO', brl(pago))}${item('CONTATOS', `${c.telefones.length} telefone${c.telefones.length === 1 ? '' : 's'} · ${c.emails.length} e-mail${c.emails.length === 1 ? '' : 's'}`)}</div>
-  ${c.telefones.length || c.emails.length ? `<p class="hint">${ico('telefone')} ${esc(c.telefones.join(' · ') || '—')} &nbsp; ${ico('email')} ${esc(c.emails.join(' · ') || '—')}</p>` : ''}`;
-  box.onclick = e => {
-    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
-    if (a === 'editar') clienteForm(c);
-    if (a === 'tentativa') tentativaForm(c.id);
-    if (a === 'gerar') gerarParcelasForm(c);
-    if (a === 'parcelas') { $('#cobCliente').value = c.id; $('#cobMonth').value = ''; $('#cobStatus').value = ''; renderCobrancas(); go('Cobranças'); $('[data-view="lista"]').click(); }
-  };
 }
+['#cliSearch', '#cliStatus', '#cliTag'].forEach(s => $(s).addEventListener('input', () => renderClientes()));
+function renderClientes() {
+  const q = norm($('#cliSearch').value), qd = q.replace(/\D/g, ''), st = $('#cliStatus').value, tg = $('#cliTag').value;
+  $('#clCode').textContent = 'IS/CLI-' + String(S.clientes.length).padStart(4, '0');
+  const lista = S.clientes.filter(c => {
+    if (st && statusContrato(c) !== st) return false;
+    if (tg) {
+      const inad = vencidasDe(c.id).length > 0;
+      if (tg === 'adimplente' ? inad : tg === 'inadimplente' ? !inad : !(c.tags_especiais || []).includes(tg)) return false;
+    }
+    if (!q) return true;
+    return [c.nome, c.razao_social, c.cnpj, c.contrato].some(v => norm(v).includes(q)) || (qd.length >= 3 && [c.cnpj, c.contrato].some(v => String(v || '').replace(/\D/g, '').includes(qd)));
+  });
+  const { sort, dir } = S.cl;
+  lista.sort((a, b) => {
+    if (sort === 'renovacao') { // sem data sempre no fim
+      const ra = dataRenovacao(a), rb = dataRenovacao(b);
+      if (!ra || !rb) return ra ? -1 : rb ? 1 : collator.compare(a.nome, b.nome);
+      return (ra < rb ? -1 : ra > rb ? 1 : 0) * dir;
+    }
+    return compara(a, b, sort) * dir;
+  });
+  $('#clCount').textContent = `${lista.length} DE ${S.clientes.length} CLIENTES`;
+  const seta = k => `<span class="cl-arr" aria-hidden="true"><i class="${sort === k && dir === 1 ? 'on' : ''}">▲</i><i class="${sort === k && dir === -1 ? 'on' : ''}">▼</i></span>`;
+  $('#clHead').innerHTML = COLS.map(c => `<th ${sort === c.k ? `aria-sort="${dir === 1 ? 'ascending' : 'descending'}" class="on"` : ''}><button type="button" data-sort="${c.k}">${c.l.toUpperCase()}${seta(c.k)}</button></th>`).join('') + '<th><span class="sr-only">Abrir</span></th>';
+  $('#clSortBar').innerHTML = '<span class="is-mono">ORDENAR:</span>' + COLS.map(c => `<button type="button" data-sort="${c.k}" class="${sort === c.k ? 'on' : ''}" ${sort === c.k ? `aria-pressed="true"` : ''}>${c.l.split(' /')[0].toUpperCase()}${sort === c.k ? (dir === 1 ? ' ▲' : ' ▼') : ''}</button>`).join('');
+  $('#cliBody').innerHTML = lista.length ? lista.map(c => {
+    const sc = STATUS_CONTRATO[statusContrato(c)], ren = dataRenovacao(c);
+    return `<tr data-id="${c.id}" tabindex="0" aria-label="Abrir ficha de ${esc(c.nome)}">
+      <td class="c-cli"><b>${esc(c.nome)}</b><span class="cl-sub">${esc(fmtCnpj(c.cnpj))}</span></td>
+      <td class="c-ct">${esc(fmtContrato(c.contrato))}</td>
+      <td class="c-pl"><span>${esc(fmtPlano(c.plano))}</span><span class="cl-sub">${brl(c.valor_parcela)}/mês</span></td>
+      <td class="c-st">${selo(sc.l, sc.c)}</td>
+      <td class="c-tg"><div class="cl-tags">${tagsCliente(c)}</div></td>
+      <td class="c-rn ${statusContrato(c) === 'renovacao' ? 'azul' : ''}">${ren ? fmtDate(ren) : '—'}</td>
+      <td class="c-go" aria-hidden="true">›</td></tr>`;
+  }).join('') : `<tr><td colspan="7" class="empty">Nenhum cliente com esses filtros.</td></tr>`;
+  if (S.clAberto) renderFicha(); // mantém o modal em dia após salvar algo
+}
+function ordenar(k) { S.cl.dir = S.cl.sort === k ? -S.cl.dir : 1; S.cl.sort = k; renderClientes(); }
+$('#clHead').addEventListener('click', e => { const b = e.target.closest('[data-sort]'); if (b) { ordenar(b.dataset.sort); $(`#clHead [data-sort="${b.dataset.sort}"]`).focus(); } });
+$('#clSortBar').addEventListener('click', e => { const b = e.target.closest('[data-sort]'); if (b) ordenar(b.dataset.sort); });
+$('#cliBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) abrirFicha(tr.dataset.id, tr); });
+$('#cliBody').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-id]'); if (tr && e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrirFicha(tr.dataset.id, tr); } });
+
+// ---------- ficha do cliente (modal com abas) ----------
+const dlg = $('#clDlg');
+let fichaOrigem = null;
+function abrirFicha(id, origem) {
+  S.clAberto = id; S.clAba = 'cadastro'; S.clNovoContato = false; S.clContatosNovos = S.clContatosNovos || new Set();
+  fichaOrigem = origem || document.activeElement;
+  renderFicha();
+  if (!dlg.open) dlg.showModal();
+  document.body.classList.add('dlg-aberto');
+  $('.cl-tab[aria-selected="true"]', dlg)?.focus();
+}
+function fecharFicha() { if (dlg.open) dlg.close(); }
+dlg.addEventListener('close', () => {
+  S.clAberto = null; document.body.classList.remove('dlg-aberto');
+  const alvo = fichaOrigem && document.contains(fichaOrigem) ? fichaOrigem : $(`#cliBody tr[data-id]`);
+  alvo?.focus(); fichaOrigem = null;
+});
+dlg.addEventListener('click', e => { if (e.target === dlg) fecharFicha(); }); // clique fora do card
+dlg.addEventListener('cancel', e => { if ($('.modal-bg')) e.preventDefault(); }); // Esc fecha só a janela de cima
+
+const competencia = d => { const [y, m] = d.split('-'); return `${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][+m - 1]}/${y.slice(2)}`; };
+function faturasDe(c) {
+  const ct = fmtContrato(c.contrato).replace(/\D/g, '') || codigoCli(c).replace(/\D/g, '');
+  const parcelas = S.parcelas.filter(p => p.cliente_id === c.id).map(p => ({ id: p.id, tipo: 'parcela', codigo: `${ct}-${pad(p.numero)}`, venc: p.vencimento, valor: num(p.valor), pago: p.status === 'pago' ? (p.pago_em || p.vencimento) : null, sit: effStatus(p) === 'pago' ? 'pago' : effStatus(p) === 'vencido' ? 'atrasado' : 'aberto' }));
+  const acordos = S.acordos.filter(a => a.cliente_id === c.id && a.status !== 'rejeitado').flatMap(a => a.acordo_parcelas.map(p => ({ id: p.id, tipo: 'acordo', codigo: `AC-${ct.slice(-4)}-${pad(p.numero)}`, venc: p.vencimento, valor: num(p.valor), pago: p.status === 'pago' ? (p.pago_em || p.vencimento) : null, sit: p.status === 'pago' ? 'pago' : 'acordo', atrasada: p.status !== 'pago' && p.vencimento < today() })));
+  return parcelas.concat(acordos).sort((a, b) => b.venc.localeCompare(a.venc));
+}
+const SIT = { pago: ['Pago', '#4ADEDE'], aberto: ['Em aberto', '#8FA6D6'], atrasado: ['Atrasado', '#FF6B7A'], acordo: ['Parcela de acordo', '#6F9FFF'] };
+
+function renderFicha() {
+  const c = S.clientes.find(x => x.id === S.clAberto);
+  if (!c) { fecharFicha(); return; }
+  const sc = STATUS_CONTRATO[statusContrato(c)];
+  const venc = vencidasDe(c.id), emAberto = venc.reduce((s, p) => s + num(p.valor), 0);
+  const contatos = S.contatos.filter(k => k.cliente_id === c.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const abas = [
+    { k: 'cadastro', l: 'Informações cadastrais', curto: 'Cadastro', ic: 'cliente-empresa', n: null },
+    { k: 'contatos', l: 'Contatos do cliente', curto: 'Contatos', ic: 'telefone', n: contatos.length },
+    { k: 'pagamentos', l: 'Pagamentos', curto: 'Pagamentos', ic: 'financeiro', n: venc.length || null },
+  ];
+  const aba = S.clAba;
+  const extras = $$(':scope > .modal-bg, :scope > .toasts', dlg);
+  dlg.innerHTML = `<div class="cl-card">
+    <header class="cl-dh">
+      <div class="cl-dh-txt">
+        <span class="is-mono">${codigoCli(c)} · ${esc(fmtCnpj(c.cnpj))}</span>
+        <h2 id="clDlgTitle">${esc(c.nome)}</h2>
+        <div class="cl-tags">${selo(sc.l, sc.c)}${tagsCliente(c)}${emAberto ? selo(`${brl0(emAberto)} EM ABERTO`, '#FF6B7A', ' style="font-weight:600"') : ''}</div>
+      </div>
+      <button type="button" class="vc-icon cl-x" data-fechar aria-label="Fechar">${ico('fechar')}</button>
+    </header>
+    <div class="cl-tabs" role="tablist" aria-label="Seções da ficha">${abas.map(a => `<button type="button" role="tab" class="cl-tab" id="tab-${a.k}" aria-controls="pane-${a.k}" aria-selected="${aba === a.k}" tabindex="${aba === a.k ? 0 : -1}" data-aba="${a.k}"><span class="cl-tab-ic">${ico(a.ic)}</span><span class="cl-l-full">${a.l}</span><span class="cl-l-short">${a.curto}</span>${a.n ? `<span class="cl-cnt">${a.n}</span>` : ''}</button>`).join('')}</div>
+    <div class="cl-body modal-body" role="tabpanel" id="pane-${aba}" aria-labelledby="tab-${aba}" tabindex="0">${aba === 'cadastro' ? fichaCadastro(c) : aba === 'contatos' ? fichaContatos(c, contatos) : fichaPagamentos(c)}</div>
+  </div>`;
+  dlg.append(...extras);
+}
+
+function campo(rot, val, extra = '') { return `<div class="cl-f ${extra}"><small>${rot}</small><b>${val}</b></div>`; }
+function fichaCadastro(c) {
+  const copiar = v => v ? `<span class="cl-id"><code>${esc(v)}</code><button type="button" class="cl-copy" data-copiar="${esc(v)}">Copiar</button></span>` : '—';
+  return `
+    <h3 class="cl-bloco is-mono">EMPRESA</h3>
+    <div class="cl-grid g-emp">${campo('RAZÃO SOCIAL', esc(c.razao_social || '—'))}${campo('CNPJ', `<span class="mono">${esc(fmtCnpj(c.cnpj))}</span>`)}</div>
+    <h3 class="cl-bloco is-mono">CONTRATO E VALORES</h3>
+    <div class="cl-grid g-3">
+      ${campo('CONTRATO', `<span class="mono">${esc(fmtContrato(c.contrato))}</span>`)}${campo('PLANO', esc(fmtPlano(c.plano)))}${campo('PAGAMENTO', esc(c.pagamento_meio || '—'))}
+      ${campo('VENDA', fmtDate(c.data_venda))}${campo('PRIMEIRO VENCIMENTO', fmtDate(c.inicio_contrato))}${campo('SIMPLES NACIONAL', c.simples_nacional ? 'Sim' : 'Não')}
+      ${campo('MENSALIDADE BRUTA', brl(c.valor_parcela))}${campo('MENSALIDADE LÍQUIDA', brl(liquida(c)))}${campo('RETENÇÃO', fmtPct(c.retencao_percentual))}
+    </div>
+    <h3 class="cl-bloco is-mono">INTEGRAÇÕES</h3>
+    <div class="cl-grid g-2">${campo('CONTACT ID', copiar(c.crm_contact_id))}${campo('OPPORTUNITY ID', copiar(c.crm_opportunity_id))}</div>
+    <div class="cl-acoes">
+      <button type="button" class="vc-btn" data-acao="editar">${ico('editar')}<span>Editar cadastro</span></button>
+      <button type="button" class="vc-btn" data-acao="parcelas">${ico('cobrancas')}<span>Ver parcelas</span></button>
+      <button type="button" class="vc-btn" data-acao="gerar">${ico('adicionar')}<span>Gerar parcelas</span></button>
+      <button type="button" class="vc-btn" data-acao="tentativa">${ico('telefone')}<span>Registrar tentativa</span></button>
+      <button type="button" class="vc-btn cl-del" data-acao="excluir">${ico('excluir')}<span>Excluir cliente</span></button>
+    </div>`;
+}
+function fichaContatos(c, contatos) {
+  const tel = t => { const d = t.replace(/\D/g, ''); return `<span class="cl-tel"><span class="mono">${esc(t)}</span><a class="cl-ligar" href="tel:+55${d.replace(/^55/, '')}" aria-label="Ligar para ${esc(t)}">${ico('telefone')}Ligar</a></span>`; };
+  const form = S.clNovoContato ? `
+    <form class="cl-cform" id="clCForm" novalidate>
+      <label class="field">NOME *<input name="nome" autocomplete="off"></label>
+      <label class="field">CARGO<input name="cargo" autocomplete="off"></label>
+      <label class="field">TELEFONE<input name="telefone" inputmode="tel" placeholder="(11) 90000-0000" autocomplete="off"></label>
+      <label class="field">E-MAIL<input name="email" type="email" placeholder="nome@empresa.com.br" autocomplete="off"></label>
+      <div class="cl-cerr" id="clCErr" role="alert"></div>
+      <div class="cl-cbtn"><button type="button" class="vc-btn" data-cf="cancelar">Cancelar</button><button type="submit" class="vc-btn primary">Salvar contato</button></div>
+    </form>` : '';
+  return `
+    <div class="cl-chead"><span class="is-mono">CONTATOS · ${contatos.length}</span>${S.clNovoContato ? '' : `<button type="button" class="vc-btn primary" data-cf="abrir">${ico('adicionar')}<span>Adicionar contato</span></button>`}</div>
+    ${form}
+    ${contatos.length ? `<div class="tc-tbl"><table class="cl-ctbl"><thead><tr><th>NOME</th><th>CARGO</th><th>TELEFONES · LIGAR</th><th>E-MAILS</th></tr></thead><tbody>${contatos.map(k => `<tr>
+      <td class="k-n"><b>${esc(k.nome)}</b>${S.clContatosNovos.has(k.id) ? selo('Novo', '#4ADEDE') : ''}</td>
+      <td class="k-c">${esc(k.cargo || '—')}</td>
+      <td class="k-t">${k.telefones.length ? k.telefones.map(tel).join('') : '<span class="cl-mut">—</span>'}</td>
+      <td class="k-e">${k.emails.length ? k.emails.map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join('<br>') : '<span class="cl-mut">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="empty">Nenhum contato cadastrado.</p>'}`;
+}
+function fichaPagamentos(c) {
+  const fat = faturasDe(c), ano = thisMonth().slice(0, 4), hj = today();
+  const venc = fat.filter(f => f.sit === 'atrasado' || f.atrasada);
+  const emAberto = venc.reduce((s, f) => s + f.valor, 0);
+  const doAno = fat.filter(f => f.tipo === 'parcela' && f.venc.startsWith(ano));
+  const pagosAno = fat.filter(f => f.pago && f.pago.startsWith(ano));
+  const pagas = fat.filter(f => f.pago);
+  const atraso = pagas.length ? pagas.reduce((s, f) => s + Math.max(0, diasEntre(f.venc, f.pago)), 0) / pagas.length : null;
+  const prox = fat.filter(f => !f.pago && f.venc >= hj).sort((a, b) => a.venc.localeCompare(b.venc))[0];
+  const cards = [
+    ['EM ABERTO', brl(emAberto), `${venc.length} fatura${venc.length === 1 ? '' : 's'} vencida${venc.length === 1 ? '' : 's'}`, emAberto ? 'bad' : ''],
+    [`PAGO EM ${ano}`, brl(pagosAno.reduce((s, f) => s + f.valor, 0)), `${pagosAno.length} de ${doAno.length || 12} faturas`, ''],
+    ['ATRASO MÉDIO', atraso == null ? '—' : `${Math.round(atraso)} dia${Math.round(atraso) === 1 ? '' : 's'}`, 'nas faturas pagas', ''],
+    ['PRÓXIMO VENCIMENTO', prox ? fmtDate(prox.venc).slice(0, 5) : '—', prox ? brl(prox.valor) : 'sem faturas futuras', ''],
+  ];
+  const acordo = S.acordos.find(a => a.cliente_id === c.id && a.status === 'ofertado');
+  const cancel = S.cancelamentos.find(x => x.cliente_id === c.id && x.status === 'em_andamento');
+  const maisAntiga = venc.slice().sort((a, b) => a.venc.localeCompare(b.venc))[0];
+  const nota = emAberto
+    ? `Total vencido: <b>${brl(emAberto)}</b>. ${acordo ? `Acordo ativo de ${brl(acordo.valor_total)} em ${acordo.acordo_parcelas.length} parcela(s).` : cancel ? 'Cliente em negociação de cancelamento.' : `Fatura mais antiga em aberto desde ${fmtDate(maisAntiga.venc)}.`}`
+    : `Nenhuma fatura vencida. Forma de pagamento: <b>${esc(c.pagamento_meio || 'não informada')}</b>.`;
+  return `
+    <div class="cl-pcards">${cards.map(([t, v, s, cls]) => `<div class="cl-pc ${cls}"><small class="is-mono">${t}</small><b>${v}</b><span>${s}</span></div>`).join('')}</div>
+    ${fat.length ? `<div class="tc-tbl"><table class="cl-ftbl"><thead><tr><th>FATURA</th><th>COMPETÊNCIA</th><th>VENCIMENTO</th><th style="text-align:right">VALOR</th><th>PAGO EM</th><th>SITUAÇÃO</th></tr></thead><tbody>${fat.map(f => {
+      const [l, cor] = f.atrasada ? ['Acordo atrasado', '#FF6B7A'] : SIT[f.sit];
+      return `<tr><td class="mono">${esc(f.codigo)}</td><td>${competencia(f.venc)}</td><td class="mono">${fmtDate(f.venc)}</td><td class="mono r">${brl(f.valor)}</td><td class="mono">${f.pago ? fmtDate(f.pago) : '—'}</td><td>${selo(l, cor)}</td></tr>`;
+    }).join('')}</tbody></table></div>` : '<p class="empty">Nenhuma fatura cadastrada.</p>'}
+    <p class="cl-nota">${nota}</p>`;
+}
+
+// eventos da ficha
+dlg.addEventListener('click', async e => {
+  if (e.target.closest('[data-fechar]')) return fecharFicha();
+  const tab = e.target.closest('[data-aba]'); if (tab) { S.clAba = tab.dataset.aba; renderFicha(); $(`#tab-${S.clAba}`).focus(); return; }
+  const cp = e.target.closest('[data-copiar]');
+  if (cp) { const ok = await copiarTexto(cp.dataset.copiar).catch(() => false); cp.textContent = ok ? 'Copiado' : 'Selecione e copie'; cp.classList.toggle('ok', !!ok); setTimeout(() => { cp.textContent = 'Copiar'; cp.classList.remove('ok'); }, 1400); return; }
+  const cf = e.target.closest('[data-cf]')?.dataset.cf;
+  if (cf === 'abrir') { S.clNovoContato = true; renderFicha(); $('#clCForm input[name="nome"]').focus(); return; }
+  if (cf === 'cancelar') { S.clNovoContato = false; renderFicha(); $('[data-cf="abrir"]', dlg)?.focus(); return; }
+  const ac = e.target.closest('[data-acao]')?.dataset.acao; if (!ac) return;
+  const c = S.clientes.find(x => x.id === S.clAberto);
+  if (ac === 'editar') clienteForm(c);
+  if (ac === 'gerar') gerarParcelasForm(c);
+  if (ac === 'tentativa') tentativaForm(c.id);
+  if (ac === 'parcelas') { fecharFicha(); $('#cobCliente').value = c.id; $('#cobMonth').value = ''; $('#cobStatus').value = ''; renderCobrancas(); go('Cobranças'); $('[data-view="lista"]').click(); }
+  if (ac === 'excluir' && confirmDel(`Excluir o cliente "${c.nome}"? Parcelas, tentativas, acordos, cancelamentos e contatos dele também serão apagados.`)) { fecharFicha(); run(sb.from('clientes').delete().eq('id', c.id), 'Cliente excluído'); }
+});
+dlg.addEventListener('keydown', e => {
+  const tab = e.target.closest('.cl-tab'); if (!tab || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+  e.preventDefault();
+  const tabs = $$('.cl-tab', dlg), i = tabs.indexOf(tab), n = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+  S.clAba = n.dataset.aba; renderFicha(); $(`#tab-${S.clAba}`).focus();
+});
+dlg.addEventListener('submit', async e => {
+  if (e.target.id !== 'clCForm') return;
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target).entries());
+  const nome = f.nome.trim(), cargo = f.cargo.trim(), tel = f.telefone.trim(), email = f.email.trim();
+  const erros = [];
+  if (!nome) erros.push('Informe o nome.');
+  if (!tel && !email) erros.push('Informe um telefone ou e-mail.');
+  if (tel && tel.replace(/\D/g, '').length < 10) erros.push('Telefone precisa de DDD + número.');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) erros.push('E-mail inválido.');
+  if (erros.length) { $('#clCErr').innerHTML = erros.map(esc).join('<br>'); return; }
+  const btn = $('button[type="submit"]', e.target); btn.disabled = true;
+  const { data, error } = await sb.from('cliente_contatos').insert({ cliente_id: S.clAberto, nome, cargo: cargo || null, telefones: tel ? [tel] : [], emails: email ? [email] : [] }).select().single();
+  if (error) { btn.disabled = false; $('#clCErr').textContent = 'Não foi possível salvar o contato: ' + error.message; return; }
+  S.contatos.push(data); S.clContatosNovos.add(data.id); S.clNovoContato = false;
+  renderFicha(); toast('Contato adicionado', 'ok'); $('[data-cf="abrir"]', dlg)?.focus();
+});
+
 const splitList = s => String(s || '').split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
+const PAGAMENTOS = ['Stripe', 'Boleto bancário', 'Pix', 'Cartão de crédito'];
 function clienteForm(c) {
-  const isNew = !c; c ||= { status: 'ativo', pipeline: 'customer_success', prazo_meses: 12, telefones: [], emails: [], valor_parcela: '' };
+  const isNew = !c; c ||= { status: 'ativo', pipeline: 'customer_success', prazo_meses: 12, telefones: [], emails: [], valor_parcela: '', tags_especiais: [], retencao_percentual: 0 };
   const v = k => esc(c[k] ?? '');
+  const tags = c.tags_especiais || [];
   modal({
     title: isNew ? 'Novo cliente' : 'Editar cliente · ' + c.nome, wide: true,
     body: `<form class="formgrid">
-      <label class="field full">NOME *<input name="nome" required value="${v('nome')}"></label>
+      <label class="field">NOME FANTASIA *<input name="nome" required value="${v('nome')}"></label>
+      <label class="field">RAZÃO SOCIAL<input name="razao_social" value="${v('razao_social')}"></label>
       <label class="field">CNPJ<input name="cnpj" value="${v('cnpj')}" placeholder="00.000.000/0000-00"></label>
+      <label class="field">CONTRATO (8 DÍGITOS)<input name="contrato" value="${v('contrato')}" placeholder="02041662" inputmode="numeric"></label>
       <label class="field">PLANO<input name="plano" list="planos" value="${v('plano')}"><datalist id="planos"><option>Start</option><option>Pró</option><option>Advance</option></datalist></label>
-      <label class="field">CONTRATO<input name="contrato" value="${v('contrato')}" placeholder="CTR-2026-000"></label>
-      <label class="field">VALOR DA PARCELA (R$)<input name="valor_parcela" type="number" step="0.01" min="0" value="${v('valor_parcela')}"></label>
-      <label class="field">STATUS<select name="status">${opts(L.cliStatus, c.status)}</select></label>
+      <label class="field">PAGAMENTO<select name="pagamento_meio"><option value="">—</option>${PAGAMENTOS.map(p => `<option ${c.pagamento_meio === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+      <label class="field">MENSALIDADE BRUTA (R$)<input name="valor_parcela" type="number" step="0.01" min="0" value="${v('valor_parcela')}"></label>
+      <label class="field">RETENÇÃO (%)<input name="retencao_percentual" type="number" step="0.01" min="0" max="100" value="${v('retencao_percentual')}"></label>
+      <label class="field">STATUS DO CONTRATO<select name="status">${[['ativo', 'Ativo'], ['cancelado', 'Cancelado'], ['churn_financeiro', 'Churn financeiro'], ['inadimplente', 'Inadimplente (legado)'], ['cadastro_incompleto', 'Cadastro incompleto']].map(([k, l]) => `<option value="${k}" ${c.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field">PIPELINE<select name="pipeline">${opts(L.pipeline, c.pipeline)}</select></label>
-      <label class="field">INÍCIO DO CONTRATO (1º VENCIMENTO)<input name="inicio_contrato" type="date" value="${v('inicio_contrato')}"></label>
+      <label class="field">DATA DA VENDA<input name="data_venda" type="date" value="${v('data_venda')}"></label>
+      <label class="field">PRIMEIRO VENCIMENTO<input name="inicio_contrato" type="date" value="${v('inicio_contrato')}"></label>
       <label class="field">PRAZO (MESES)<input name="prazo_meses" type="number" min="1" max="120" value="${v('prazo_meses')}"></label>
-      <label class="field">TELEFONES (um por linha)<textarea name="telefones">${esc(c.telefones.join('\n'))}</textarea></label>
-      <label class="field">E-MAILS (um por linha)<textarea name="emails">${esc(c.emails.join('\n'))}</textarea></label>
-      <label class="field check"><input type="checkbox" name="retencao" ${c.retencao ? 'checked' : ''}> Retenção</label>
+      <label class="field">CONTACT ID (CRM)<input name="crm_contact_id" value="${v('crm_contact_id')}"></label>
+      <label class="field">OPPORTUNITY ID (CRM)<input name="crm_opportunity_id" value="${v('crm_opportunity_id')}"></label>
+      ${isNew ? `<label class="field">TELEFONE DO CONTATO PRINCIPAL<input name="telefone" inputmode="tel"></label><label class="field">E-MAIL DO CONTATO PRINCIPAL<input name="email" type="email"></label>` : ''}
+      <fieldset class="field full cl-tagsel"><legend>TAGS ESPECIAIS</legend>${Object.entries(TAGS_ESP).map(([k, t]) => `<label class="field check"><input type="checkbox" name="tag_${k}" ${tags.includes(k) ? 'checked' : ''}> ${t.l}</label>`).join('')}</fieldset>
       <label class="field check"><input type="checkbox" name="simples_nacional" ${c.simples_nacional ? 'checked' : ''}> Simples Nacional</label>
+      <label class="field check"><input type="checkbox" name="retencao" ${c.retencao ? 'checked' : ''}> Cliente em retenção</label>
       <label class="field full">OBSERVAÇÃO<textarea name="observacao">${v('observacao')}</textarea></label>
-      ${isNew ? `<label class="field check full"><input type="checkbox" name="gerar" checked> Gerar as parcelas do contrato automaticamente (precisa de valor, início e prazo)</label>` : ''}
+      ${isNew ? `<label class="field check full"><input type="checkbox" name="gerar" checked> Gerar as parcelas do contrato automaticamente (precisa de mensalidade, primeiro vencimento e prazo)</label>` : ''}
     </form>`,
     actions: [{ label: 'Cancelar' }, {
       label: isNew ? 'Cadastrar cliente' : 'Salvar alterações', primary: true, onClick: async root => {
         if (!required(root)) return false;
         const f = formData(root);
+        const ct = f.contrato.trim();
         const row = {
-          nome: f.nome.trim(), cnpj: f.cnpj.trim() || null, plano: f.plano.trim() || null, contrato: f.contrato.trim() || null,
-          valor_parcela: parseMoney(f.valor_parcela), status: f.status, pipeline: f.pipeline, inicio_contrato: f.inicio_contrato || null,
-          prazo_meses: Math.max(1, parseInt(f.prazo_meses) || 12), telefones: splitList(f.telefones), emails: splitList(f.emails),
-          retencao: !!f.retencao, simples_nacional: !!f.simples_nacional, observacao: f.observacao.trim() || null,
+          nome: f.nome.trim(), razao_social: f.razao_social.trim() || null, cnpj: f.cnpj.trim() || null, plano: f.plano.trim() || null,
+          contrato: /^\d+$/.test(ct) ? ct.padStart(8, '0') : ct || null, pagamento_meio: f.pagamento_meio || null,
+          valor_parcela: parseMoney(f.valor_parcela), retencao_percentual: Math.min(100, Math.max(0, parseMoney(f.retencao_percentual))),
+          status: f.status, pipeline: f.pipeline, data_venda: f.data_venda || null, inicio_contrato: f.inicio_contrato || null,
+          prazo_meses: Math.max(1, parseInt(f.prazo_meses) || 12), crm_contact_id: f.crm_contact_id.trim() || null, crm_opportunity_id: f.crm_opportunity_id.trim() || null,
+          tags_especiais: Object.keys(TAGS_ESP).filter(k => f['tag_' + k]), simples_nacional: !!f.simples_nacional, retencao: !!f.retencao, observacao: f.observacao.trim() || null,
         };
-        if (isNew) {
-          const { data, error } = await sb.from('clientes').insert(row).select().single();
-          if (error) { fail(error); return false; }
-          if (f.gerar && row.valor_parcela > 0 && row.inicio_contrato) {
-            const { error: e2 } = await sb.from('parcelas').insert(planoParcelas(data.id, row.inicio_contrato, row.prazo_meses, row.valor_parcela));
-            if (e2) fail(e2);
-          }
-          S.selCliente = data.id;
-          await refresh('Cliente cadastrado');
-        } else {
-          return run(sb.from('clientes').update(row).eq('id', c.id), 'Cadastro atualizado');
+        if (!isNew) return run(sb.from('clientes').update(row).eq('id', c.id), 'Cadastro atualizado');
+        const { data, error } = await sb.from('clientes').insert(row).select().single();
+        if (error) { fail(error); return false; }
+        const tel = (f.telefone || '').trim(), email = (f.email || '').trim();
+        if (tel || email) { const { error: e1 } = await sb.from('cliente_contatos').insert({ cliente_id: data.id, nome: 'Contato principal', telefones: tel ? [tel] : [], emails: email ? [email] : [] }); if (e1) fail(e1); }
+        if (f.gerar && row.valor_parcela > 0 && row.inicio_contrato) {
+          const { error: e2 } = await sb.from('parcelas').insert(planoParcelas(data.id, row.inicio_contrato, row.prazo_meses, row.valor_parcela));
+          if (e2) fail(e2);
         }
+        S.selCliente = data.id;
+        await refresh('Cliente cadastrado');
       }
     }]
   });
 }
+
 function planoParcelas(clienteId, inicio, total, valor, startNum = 1) {
   return Array.from({ length: total - startNum + 1 }, (_, i) => {
     const n = startNum + i; const venc = addMonths(inicio, n - 1);
@@ -930,7 +1162,7 @@ $$('[data-tper]').forEach(b => b.addEventListener('click', () => { S.tc.per = b.
 const tcBody = $('#tcBody');
 tcBody.addEventListener('click', e => {
   const cli = e.target.closest('[data-cli]');
-  if (cli) { e.preventDefault(); S.selCliente = cli.dataset.cli; go('Clientes'); renderClientes(); $('#cliDetail').scrollIntoView({ block: 'nearest' }); return; }
+  if (cli) { e.preventDefault(); abrirFicha(cli.dataset.cli, cli); return; }
   const fr = e.target.closest('[data-fres]');
   if (fr) {
     const k = fr.dataset.fres, c = fr.dataset.fcanal || 'all';
