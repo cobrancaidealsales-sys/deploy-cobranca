@@ -37,40 +37,13 @@
     </button>
   </div>
 
-  <div class="company">
-    <button class="company__btn" type="button" id="companyBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="companyMenu">
-      <span style="min-width:0">
-        <span class="company__label">Empresa ativa</span>
-        <span class="company__name"><svg class="ico" aria-hidden="true"><use href="#i-cliente-empresa"/></svg><span id="companyName">Ideal Sales</span></span>
-      </span>
-      <svg class="company__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-    </button>
-    <ul class="company__menu" id="companyMenu" role="listbox" aria-label="Trocar de empresa" hidden>
-      <li role="presentation"><button class="company__option" type="button" role="option" aria-selected="true">Ideal Sales</button></li>
-    </ul>
-  </div>
-
   <nav class="nav" aria-label="Telas do sistema"><button type="button" data-screen="Dashboard" class="navitem active" title="Dashboard"><svg class="ico" aria-hidden="true"><use href="#i-dashboard"/></svg><span>Dashboard</span></button><button type="button" data-screen="Clientes" class="navitem" title="Clientes"><svg class="ico" aria-hidden="true"><use href="#i-clientes"/></svg><span>Clientes</span></button><button type="button" data-screen="Cobranças" class="navitem" title="Cobranças"><svg class="ico" aria-hidden="true"><use href="#i-cobrancas"/></svg><span>Cobranças</span></button><button type="button" data-screen="Tentativas" class="navitem" title="Tentativas"><svg class="ico" aria-hidden="true"><use href="#i-tentativas"/></svg><span>Tentativas</span></button><button type="button" data-screen="Acordos" class="navitem" title="Acordos"><svg class="ico" aria-hidden="true"><use href="#i-acordos"/></svg><span>Acordos</span></button><button type="button" data-screen="Cancelamentos" class="navitem" title="Cancelamentos"><svg class="ico" aria-hidden="true"><use href="#i-cancelamentos"/></svg><span>Cancelamentos</span></button><button type="button" data-screen="Renovação" class="navitem" disabled title="Renovação (desligado)"><svg class="ico" aria-hidden="true"><use href="#i-renovacao"/></svg><span>Renovação</span><em>OFF</em></button></nav>
-
-  <section class="recents" aria-labelledby="recentsTitle">
-    <div class="recents__head">
-      <h2 class="recents__title" id="recentsTitle">Clientes recentes</h2>
-      <button class="icon-btn" type="button" data-screen="Clientes" aria-label="Ver todos os clientes" title="Ver todos os clientes">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5"/><path d="M12 7.5V12l3 2"/></svg>
-      </button>
-    </div>
-    <ul class="recents__list" id="recentsList"></ul>
-  </section>
 
   <div class="user" title="Cobrança Ideal Sales V2.0.0 · ONLINE">
     <span class="user__avatar" id="avatar" aria-hidden="true">IS</span>
     <span class="user__info"><span class="user__name" id="userEmail">Ideal Sales</span><span class="user__role">Financeiro</span></span>
     <button class="icon-btn user__logout" type="button" id="logout" aria-label="Sair" title="Sair"><svg class="ico" aria-hidden="true"><use href="#i-sair"/></svg></button>
   </div>
-
-  <button class="collapse-fab" type="button" id="collapseFab" aria-label="Recolher ou expandir menu">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M9.5 4.5v15"/><path d="M4.5 6h4v12h-4z" fill="currentColor" stroke="none"/></svg>
-  </button>
 </aside>
 <div class="sidebar-overlay" id="sidebarOverlay" hidden></div>
 

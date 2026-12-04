@@ -137,7 +137,6 @@ function go(name) {
   $$('.screen').forEach(s => s.classList.toggle('active', s.dataset.name === name));
   $$('.navitem').forEach(x => x.classList.toggle('active', x.dataset.screen === name));
   $('#crumb').textContent = name.toUpperCase();
-  if (typeof renderRecentes === 'function' && S.clientes.length) renderRecentes();
   scrollTo(0, 0);
 }
 $$('[data-screen]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); if (!b.disabled) { go(b.dataset.screen); closeDrawer(); } }));
@@ -153,41 +152,22 @@ function setCollapsed(on) {
 try { setCollapsed(localStorage.getItem('cis-menu-recolhido') === '1'); } catch (e) { }
 const toggleCollapsed = () => setCollapsed(!document.body.classList.contains('sb-collapsed'));
 $('#toggleSidebar').onclick = toggleCollapsed;
-$('#collapseFab').onclick = toggleCollapsed;
 function openDrawer() { document.body.classList.add('sb-open'); $('#sidebarOverlay').hidden = false; }
 function closeDrawer() { document.body.classList.remove('sb-open'); $('#sidebarOverlay').hidden = true; }
 $('#openSidebar').onclick = openDrawer;
 $('#sidebarOverlay').onclick = closeDrawer;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 mqMobile.addEventListener('change', closeDrawer);
 
-const companyBtn = $('#companyBtn'), companyMenu = $('#companyMenu');
-const closeCompany = () => { companyMenu.hidden = true; companyBtn.setAttribute('aria-expanded', 'false'); };
-companyBtn.addEventListener('click', e => { e.stopPropagation(); const open = companyMenu.hidden; companyMenu.hidden = !open; companyBtn.setAttribute('aria-expanded', String(open)); });
-companyMenu.addEventListener('click', e => {
-  const opt = e.target.closest('.company__option'); if (!opt) return;
-  $$('.company__option', companyMenu).forEach(o => o.setAttribute('aria-selected', String(o === opt)));
-  $('#companyName').textContent = opt.textContent; closeCompany();
-});
-document.addEventListener('click', e => { if (!e.target.closest('.company')) closeCompany(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeCompany(); closeDrawer(); } });
-
-// Clientes recentes: os últimos clientes abertos na tela Clientes
-const RECENTES_KEY = 'cis-clientes-recentes';
-const getRecentes = () => { try { return JSON.parse(localStorage.getItem(RECENTES_KEY)) || []; } catch (e) { return []; } };
-function addRecente(id) {
-  const list = [id, ...getRecentes().filter(x => x !== id)].slice(0, 6);
-  try { localStorage.setItem(RECENTES_KEY, JSON.stringify(list)); } catch (e) { }
-  renderRecentes();
-}
-function renderRecentes() {
-  const items = getRecentes().map(id => S.clientes.find(c => c.id === id)).filter(Boolean);
-  $('#recentsList').innerHTML = items.length ? items.map(c => `<li><button type="button" class="recent" data-recent="${c.id}" ${S.selCliente === c.id && $('[data-name="Clientes"]').classList.contains('active') ? 'aria-current="page"' : ''} title="${esc(c.nome)}">${ico('cliente-empresa')}<span>${esc(c.nome)}</span></button></li>`).join('')
-    : '<li class="recents__empty">Os clientes que você abrir aparecem aqui.</li>';
-}
-$('#recentsList').addEventListener('click', e => {
-  const b = e.target.closest('[data-recent]'); if (!b) return;
-  S.selCliente = b.dataset.recent; go('Clientes'); renderClientes(); closeDrawer();
-  $('#cliDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+// Atalho escondido: Ctrl + → abre o menu, Ctrl + ← fecha
+document.addEventListener('keydown', e => {
+  if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+  const t = e.target;
+  if (t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return; // não atrapalha a edição de texto
+  e.preventDefault();
+  const abrir = e.key === 'ArrowRight';
+  if (mqMobile.matches) abrir ? openDrawer() : closeDrawer();
+  else setCollapsed(!abrir);
 });
 $$('[data-view-tabs] button').forEach(b => b.addEventListener('click', () => {
   const root = b.closest('.panel');
@@ -287,7 +267,7 @@ $('#cliBody').addEventListener('click', e => {
       run(sb.from('clientes').delete().eq('id', c.id), 'Cliente excluído');
     return;
   }
-  S.selCliente = c.id; renderClientes(); addRecente(c.id);
+  S.selCliente = c.id; renderClientes();
   $('#cliDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 });
 function renderClienteDetail() {
@@ -756,7 +736,7 @@ $('#canNew').onclick = () => cancelForm();
 
 /* ====================== render geral ====================== */
 function renderAll() {
-  renderDashboard(); renderClientes(); renderCobrancas(); renderTentativas(); renderAcordos(); renderCancelamentos(); renderRecentes();
+  renderDashboard(); renderClientes(); renderCobrancas(); renderTentativas(); renderAcordos(); renderCancelamentos();
 }
 
 /* ====================== autenticação ====================== */
