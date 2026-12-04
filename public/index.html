@@ -120,35 +120,64 @@
 </section>
 
 <section class="screen" data-name="Cobranças">
-  <div class="header"><div><h1>Cobranças</h1><p>Parcelas atuais, vencidas e futuras provisionadas.</p></div>
-  <div class="btnrow"><button data-reload><svg class="ico" aria-hidden="true"><use href="#i-sincronizar"/></svg> Atualizar</button><button id="cobExport"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Exportar relatório</button><button class="primary" id="cobNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Nova parcela</button></div></div>
-  <div class="panel"><div class="toolbar">
-  <label class="filter">STATUS DA COBRANÇA<select id="cobStatus"><option value="">Todos</option><option value="a_vencer">À vencer</option><option value="em_aberto">Em aberto</option><option value="pago">Pago</option><option value="vencido">Vencido</option></select></label>
-  <label class="filter">CLIENTE<select id="cobCliente"><option value="">Todos os clientes</option></select></label>
-  <label class="filter">MÊS<input type="month" id="cobMonth"></label>
-  <label class="search"><svg class="ico" aria-hidden="true"><use href="#i-buscar"/></svg><input id="cobSearch" placeholder="Empresa, CNPJ ou contrato"></label></div>
-  <div class="tabs" data-view-tabs><button data-view="lista"><svg class="ico" aria-hidden="true"><use href="#i-lista"/></svg> Lista</button><button class="active" data-view="kanban"><svg class="ico" aria-hidden="true"><use href="#i-kanban"/></svg> Kanban</button><button data-view="calendario"><svg class="ico" aria-hidden="true"><use href="#i-calendario"/></svg> Calendário</button></div>
-  <div data-view-panel="kanban"><div class="kanban" id="cobKanban"></div></div>
-  <div data-view-panel="lista" hidden><div style="overflow:auto"><table><thead><tr><th>CLIENTE</th><th>PARCELA</th><th>VENCIMENTO</th><th>VALOR</th><th>STATUS</th><th>AÇÃO</th></tr></thead><tbody id="cobBody"></tbody></table></div></div>
-  <div data-view-panel="calendario" hidden><div class="calhead"><button id="calPrev"><svg class="ico" aria-hidden="true"><use href="#i-voltar"/></svg></button><b id="calTitle"></b><button id="calNext" style="transform:scaleX(-1)"><svg class="ico" aria-hidden="true"><use href="#i-voltar"/></svg></button></div><div class="calendar" id="cobCal"></div></div>
+<div class="vc fin">
+  <nav class="fin-tabs" aria-label="Páginas financeiras"><button type="button" data-screen="Cobranças">Cobranças</button><button type="button" data-screen="Acordos">Acordos</button><button type="button" data-screen="Cancelamentos">Cancelamentos</button></nav>
+  <div class="vc-top">
+    <div>
+      <div class="vc-crumb is-mono"><span data-code="COB">IS/COB-0000</span><span>·</span><span class="vc-live"><i></i>AO VIVO</span></div>
+      <h1>Cobranças</h1><p class="fin-desc">Parcelas atuais, vencidas e futuras provisionadas.</p>
+    </div>
+    <div class="vc-actions"><button class="vc-btn" data-reload-cob><svg class="ico" aria-hidden="true"><use href="#i-sincronizar"/></svg><span>Atualizar</span></button><button class="vc-btn" id="cobExport"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>Exportar relatório</span></button><button class="vc-btn primary" id="cobNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg><span>Nova parcela</span></button></div>
   </div>
+  <section class="is-card">
+    <div class="fin-bar"><div class="vc-per fin-seg" id="cobSeg" role="group" aria-label="Filtrar por status"></div><div class="vc-per fin-seg fin-views" id="cobViews" role="group" aria-label="Visualização"><button type="button" data-cview="lista">LISTA</button><button type="button" data-cview="kanban">KANBAN</button><button type="button" data-cview="calendario">CALENDÁRIO</button></div></div>
+    <div class="fin-bar fin-bar2"><select id="cobCliente" class="cl-sel" aria-label="Filtrar por cliente"></select><select id="cobMes" class="cl-sel" aria-label="Filtrar por mês"></select><span id="cobDia"></span></div>
+    <div class="fin-tot is-mono" id="cobTot"></div>
+    <div id="cobView"></div>
+  </section>
+</div>
 </section>
 
-
 <section class="screen" data-name="Acordos">
-  <div class="header"><div><h1>Acordos</h1><p>Negociações ofertadas e parcelas negociadas.</p></div><button class="primary" id="acoNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Ofertar acordo</button></div>
-  <div class="agreement-grid"><section class="panel"><div class="toolbar"><label class="search"><svg class="ico" aria-hidden="true"><use href="#i-buscar"/></svg><input id="acoSearch" placeholder="Buscar cliente"></label><label class="filter">STATUS<select id="acoStatus"><option value="">Todos</option><option value="ofertado">Acordo ofertado</option><option value="pago">Acordo pago</option><option value="rejeitado">Rejeitado</option></select></label></div>
-  <div style="overflow:auto"><table><thead><tr><th>CLIENTE</th><th>VALOR</th><th>PARCELAS</th><th>STATUS</th><th>AÇÕES</th></tr></thead><tbody id="acoBody"></tbody></table></div></section>
-  <section class="panel" id="acoDetail"><h2>Condições da negociação</h2><p>Selecione um acordo para ver as parcelas.</p></section></div>
+<div class="vc fin">
+  <nav class="fin-tabs" aria-label="Páginas financeiras"><button type="button" data-screen="Cobranças">Cobranças</button><button type="button" data-screen="Acordos">Acordos</button><button type="button" data-screen="Cancelamentos">Cancelamentos</button></nav>
+  <div class="vc-top">
+    <div>
+      <div class="vc-crumb is-mono"><span data-code="ACO">IS/ACO-0000</span><span>·</span><span class="vc-live"><i></i>AO VIVO</span></div>
+      <h1>Acordos</h1><p class="fin-desc">Negociações ofertadas e parcelas negociadas.</p>
+    </div>
+    <div class="vc-actions"><button class="vc-btn primary" id="acoNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg><span>Ofertar acordo</span></button></div>
+  </div>
+  <div class="ac-grid">
+    <section class="is-card">
+      <div class="fin-bar"><div class="vc-per fin-seg" id="acoSeg" role="group" aria-label="Filtrar por status"></div></div>
+      <div class="fin-bar fin-bar2"><label class="tc-search fin-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="acoSearch" type="search" placeholder="Buscar cliente" aria-label="Buscar cliente"></label><span class="is-mono fin-count" id="acoCount"></span></div>
+      <div class="cl-sortbar fin-sortbar" id="acoSortBar" role="group" aria-label="Ordenar lista"></div>
+      <div class="tc-tbl"><table class="fin-tbl"><thead><tr id="acoHead"></tr></thead><tbody id="acoBody"></tbody></table></div>
+    </section>
+    <aside class="is-card ac-panel" id="acoDetail" aria-live="polite"></aside>
+  </div>
+</div>
 </section>
 
 <section class="screen" data-name="Cancelamentos">
-  <div class="header"><div><h1>Cancelamentos</h1><p>Solicitações, multas e situação de pagamento.</p></div><button class="primary" id="canNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Adicionar cliente</button></div>
-  <div class="panel"><div class="toolbar"><label class="search"><svg class="ico" aria-hidden="true"><use href="#i-buscar"/></svg><input id="canSearch" placeholder="Cliente ou CNPJ"></label>
-  <label class="filter">TIPO<select id="canTipo"><option value="">Todos</option><option value="cancelamento">Cancelamento</option><option value="nao_iniciado">Não iniciado</option></select></label>
-  <label class="filter">PAGAMENTO<select id="canPag"><option value="">Todos</option><option value="em_aberto">Em aberto</option><option value="pago">Pago</option><option value="nao_pago">Não pago</option></select></label></div>
-  <div style="overflow:auto"><table><thead><tr><th>NOME DO CLIENTE</th><th>CNPJ</th><th>VALOR DA PARCELA</th><th>TEMPO DE CONTRATO</th><th>TIPO DE SOLICITAÇÃO</th><th>TEM MULTA</th><th>VALOR MULTA</th><th>STATUS</th><th>PAGAMENTO</th><th></th></tr></thead><tbody id="canBody"></tbody></table></div></div>
-  <div class="notice">Cálculo da multa: 20% sobre o saldo total do contrato + parcelas vencidas + parcela do mês quando não estiver paga.</div>
+<div class="vc fin">
+  <nav class="fin-tabs" aria-label="Páginas financeiras"><button type="button" data-screen="Cobranças">Cobranças</button><button type="button" data-screen="Acordos">Acordos</button><button type="button" data-screen="Cancelamentos">Cancelamentos</button></nav>
+  <div class="vc-top">
+    <div>
+      <div class="vc-crumb is-mono"><span data-code="CAN">IS/CAN-0000</span><span>·</span><span class="vc-live"><i></i>AO VIVO</span></div>
+      <h1>Cancelamentos</h1><p class="fin-desc">Solicitações, multas e situação de pagamento.</p>
+    </div>
+    <div class="vc-actions"><button class="vc-btn primary" id="canNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg><span>Adicionar cliente</span></button></div>
+  </div>
+  <section class="is-card">
+    <div class="fin-bar"><div class="vc-per fin-seg" id="canTipoSeg" role="group" aria-label="Filtrar por tipo"></div><div class="vc-per fin-seg" id="canPagSeg" role="group" aria-label="Filtrar por pagamento"></div></div>
+    <div class="fin-bar fin-bar2"><label class="tc-search fin-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="canSearch" type="search" placeholder="Buscar por nome ou CNPJ" aria-label="Buscar por nome ou CNPJ"></label><span class="is-mono fin-count" id="canCount"></span></div>
+    <div class="cl-sortbar fin-sortbar" id="canSortBar" role="group" aria-label="Ordenar lista"></div>
+    <div class="tc-tbl"><table class="fin-tbl"><thead><tr id="canHead"></tr></thead><tbody id="canBody"></tbody></table></div>
+    <p class="fin-regra">Multa = 20% do saldo restante do contrato + parcelas vencidas + parcela do mês, se não estiver paga. A fidelidade é o prazo de cada contrato: fora dela, e em solicitações do tipo "Não iniciado", não há multa (só as pendências).</p>
+  </section>
+</div>
 </section>
 </main></div>
 

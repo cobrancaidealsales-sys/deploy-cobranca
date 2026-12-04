@@ -47,8 +47,8 @@ const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLow
 function toast(msg, type = '') {
   const t = document.createElement('div');
   t.className = 'toast ' + type; t.textContent = msg;
-  const dlgAberto = document.querySelector('#clDlg');
-  const box = dlgAberto && dlgAberto.open ? (dlgAberto.querySelector('.toasts') || dlgAberto.appendChild(Object.assign(document.createElement('div'), { className: 'toasts' }))) : $('#toasts');
+  const dlgAberto = [...document.querySelectorAll('dialog[open]')].pop();
+  const box = dlgAberto ? (dlgAberto.querySelector('.toasts') || dlgAberto.appendChild(Object.assign(document.createElement('div'), { className: 'toasts' }))) : $('#toasts');
   box.append(t); setTimeout(() => t.remove(), type === 'err' ? 7000 : 3500);
 }
 function fail(err) { console.error(err); toast('Erro: ' + (err?.message || err), 'err'); }
@@ -71,7 +71,8 @@ const opts = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="$
 /* ====================== estado / dados ====================== */
 const S = { clientes: [], parcelas: [], tentativas: [], acordos: [], cancelamentos: [], contatos: [], user: null, selCliente: null, selAcordo: null, calMonth: thisMonth() };
 const cliById = id => S.clientes.find(c => c.id === id) || { nome: '(cliente removido)' };
-const effStatus = p => (p.status === 'pago' ? 'pago' : p.vencimento < today() ? 'vencido' : p.status);
+// Vencido: não paga e vencida · Em aberto: não paga, vence no mês corrente · À vencer: mês futuro · Pago
+const effStatus = p => (p.status === 'pago' ? 'pago' : p.vencimento < today() ? 'vencido' : p.vencimento.slice(0, 7) === thisMonth() ? 'em_aberto' : 'a_vencer');
 
 async function fetchAll(table, select = '*', order = 'created_at') {
   const out = []; const size = 1000;
@@ -124,7 +125,7 @@ function modal({ title, body, wide = false, actions = [] }) {
   }
   if (!actions.length) foot.remove();
   // com a ficha do cliente aberta (<dialog> na camada superior), a janela precisa ficar dentro dela
-  const dlgAberto = $('#clDlg'); (dlgAberto && dlgAberto.open ? dlgAberto : document.body).append(bg);
+  const dlgAberto = [...document.querySelectorAll('dialog[open]')].pop(); (dlgAberto || document.body).append(bg);
   setTimeout(() => $('input,select,textarea', $('section', bg))?.focus(), 30);
   return bg;
 }
@@ -141,6 +142,7 @@ const confirmDel = txt => confirm(txt + '\n\nEssa ação não pode ser desfeita.
 function go(name) {
   $$('.screen').forEach(s => s.classList.toggle('active', s.dataset.name === name));
   $$('.navitem').forEach(x => x.classList.toggle('active', x.dataset.screen === name));
+  $$('.fin-tabs [data-screen]').forEach(x => { x.classList.toggle('on', x.dataset.screen === name); x.setAttribute('aria-current', x.dataset.screen === name ? 'page' : 'false'); });
   $('#crumb').textContent = name === 'Dashboard' && S.dashView === 'tentativas' ? 'DASHBOARD / TENTATIVAS' : name.toUpperCase();
   scrollTo(0, 0);
 }
@@ -423,11 +425,7 @@ $('#vcBody').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key 
 function kpiGo(el) {
   if (!el) return;
   const per = periodo(), mesInteiro = per.ini.endsWith('-01') && per.fim === monthEnd(per.ym);
-  $('#cobCliente').value = ''; $('#cobSearch').value = '';
-  $('#cobStatus').value = el.dataset.go === 'previsto' ? '' : el.dataset.go;
-  $('#cobMonth').value = mesInteiro ? per.ym : '';
-  S.calMonth = per.ym;
-  renderCobrancas(); go('Cobranças'); $('[data-view="lista"]').click();
+  cobAbrir({ st: el.dataset.go === 'previsto' ? 'all' : el.dataset.go, mes: mesInteiro ? per.ym : '' });
   if (!mesInteiro) toast('Período personalizado: a lista mostra todos os meses. Use o filtro de mês se precisar.');
 }
 
@@ -734,7 +732,7 @@ dlg.addEventListener('click', async e => {
   if (ac === 'editar') clienteForm(c);
   if (ac === 'gerar') gerarParcelasForm(c);
   if (ac === 'tentativa') tentativaForm(c.id);
-  if (ac === 'parcelas') { fecharFicha(); $('#cobCliente').value = c.id; $('#cobMonth').value = ''; $('#cobStatus').value = ''; renderCobrancas(); go('Cobranças'); $('[data-view="lista"]').click(); }
+  if (ac === 'parcelas') { fecharFicha(); cobAbrir({ cli: c.id }); }
   if (ac === 'excluir' && confirmDel(`Excluir o cliente "${c.nome}"? Parcelas, tentativas, acordos, cancelamentos e contatos dele também serão apagados.`)) { fecharFicha(); run(sb.from('clientes').delete().eq('id', c.id), 'Cliente excluído'); }
 });
 dlg.addEventListener('keydown', e => {
@@ -895,107 +893,266 @@ $('#cliFile').onchange = async e => {
 };
 $('#cliNew').onclick = () => clienteForm();
 
-/* ====================== COBRANÇAS ====================== */
-$('#cobMonth').value = thisMonth();
-['#cobStatus', '#cobCliente', '#cobMonth', '#cobSearch'].forEach(s => $(s).addEventListener('input', () => { if (s === '#cobMonth' && $('#cobMonth').value) S.calMonth = $('#cobMonth').value; renderCobrancas(); }));
-function cobFiltered({ ignoreMonth = false } = {}) {
-  const st = $('#cobStatus').value, cli = $('#cobCliente').value, ym = $('#cobMonth').value, q = norm($('#cobSearch').value);
-  return S.parcelas.filter(p => {
-    const e = effStatus(p); const c = cliById(p.cliente_id);
-    if (st && e !== st) return false;
-    if (cli && p.cliente_id !== cli) return false;
-    if (q && ![c.nome, c.cnpj, c.contrato].some(v => norm(v).includes(q))) return false;
-    // Vencidos acumulam: aparecem no mês filtrado e em todos os meses seguintes até serem pagos
-    if (ym && !ignoreMonth) return e === 'vencido' ? p.vencimento <= monthEnd(ym) : p.vencimento.startsWith(ym);
-    return true;
-  });
+/* ====================== PEÇAS COMUNS (Cobranças, Acordos, Cancelamentos) ====================== */
+const chip = (txt, cor) => `<span class="fin-chip" style="color:${cor};border-color:${alfa(cor, .33)};background:${alfa(cor, .08)}"><i></i>${esc(txt)}</span>`;
+const cliNome = c => `<b class="fin-nome">${esc(c.nome)}</b><span class="fin-cnpj">${esc(fmtCnpj(c.cnpj))}</span>`;
+const brlR = v => `<span class="fin-money">${brl(v)}</span>`;
+const nomeMes = ym => { const s = monthLabel(ym); return s.replace(' de ', '/').toUpperCase(); };
+
+// segmentado com contagem: itens [{k, l, cor, n}]
+const segHTML = (itens, ativo, attr) => itens.map(it => `<button type="button" ${attr}="${it.k}" class="${ativo === it.k ? 'on' : ''}" aria-pressed="${ativo === it.k}">${it.cor ? `<i style="background:${it.cor}"></i>` : ''}${it.l}${it.n != null ? `<span class="fin-n">${it.n}</span>` : ''}</button>`).join('');
+
+// cabeçalho ordenável + barra de ordenação do celular
+function cabecalho(cols, st, idHead, idBar) {
+  const seta = k => `<span class="cl-arr" aria-hidden="true"><i class="${st.sort === k && st.dir === 1 ? 'on' : ''}">▲</i><i class="${st.sort === k && st.dir === -1 ? 'on' : ''}">▼</i></span>`;
+  $(idHead).innerHTML = cols.map(c => c.sort === false ? `<th class="${c.cls || ''}">${c.l ? c.l.toUpperCase() : '<span class="sr-only">Ações</span>'}</th>`
+    : `<th class="${c.cls || ''} ${st.sort === c.k ? 'on' : ''}" ${st.sort === c.k ? `aria-sort="${st.dir === 1 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${c.k}">${c.l.toUpperCase()}${seta(c.k)}</button></th>`).join('');
+  if (idBar) $(idBar).innerHTML = '<span class="is-mono">ORDENAR:</span>' + cols.filter(c => c.sort !== false).map(c => `<button type="button" data-sort="${c.k}" class="${st.sort === c.k ? 'on' : ''}">${c.l.toUpperCase()}${st.sort === c.k ? (st.dir === 1 ? ' ▲' : ' ▼') : ''}</button>`).join('');
 }
-const parcLabel = p => `Parcela ${pad(p.numero)}${p.total ? '/' + pad(p.total) : ''}`;
-function renderCobrancas() {
-  const sel = $('#cobCliente'), cur = sel.value;
-  sel.innerHTML = '<option value="">Todos os clientes</option>' + S.clientes.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
-  sel.value = cur;
-  const list = cobFiltered();
-  // Kanban
-  const cols = [['a_vencer', 'À vencer'], ['em_aberto', 'Em aberto'], ['pago', 'Pago'], ['vencido', 'Vencido']];
-  $('#cobKanban').innerHTML = cols.map(([k, t]) => {
-    const items = list.filter(p => effStatus(p) === k);
-    return `<div class="column"><div class="colhead"><h3>${t}</h3><span>${items.length}</span></div>${items.map(p => {
-      const c = cliById(p.cliente_id);
-      const line = k === 'pago' ? `Pago em ${fmtDate(p.pago_em || p.vencimento)}` : k === 'vencido' ? `${parcLabel(p)} · venceu em ${fmtDate(p.vencimento)}` : `${parcLabel(p)} · ${fmtDate(p.vencimento)}`;
-      const right = k === 'pago' ? 'Confirmado' : k === 'vencido' ? `${vencidasDe(p.cliente_id).length} parcela(s)` : (c.plano || '');
-      return `<div class="ticket" data-pid="${p.id}"><strong>${esc(c.nome)}</strong><p>${line}</p><footer><span>${brl(p.valor)}</span><span>${esc(right)}</span></footer></div>`;
-    }).join('') || '<p class="empty">—</p>'}</div>`;
-  }).join('');
-  // Lista
-  $('#cobBody').innerHTML = list.length ? list.map(p => {
-    const [l, cl] = L.parc[effStatus(p)];
-    return `<tr><td>${esc(cliById(p.cliente_id).nome)}</td><td>${pad(p.numero)}${p.total ? '/' + pad(p.total) : ''}</td><td>${fmtDate(p.vencimento)}</td><td>${brl(p.valor)}</td><td>${badge(l, cl)}</td><td><div class="acts"><button data-pid="${p.id}">Ver parcela</button>${p.status !== 'pago' ? `<button data-pay="${p.id}">${ico('sucesso')} Pago</button>` : ''}</div></td></tr>`;
-  }).join('') : `<tr><td colspan="6" class="empty">Nenhuma parcela para os filtros selecionados.</td></tr>`;
-  renderCalendar();
-}
-function renderCalendar() {
-  const ym = S.calMonth; const [y, m] = ym.split('-').map(Number);
-  $('#calTitle').textContent = monthLabel(ym);
-  const first = new Date(y, m - 1, 1); const startDow = first.getDay();
-  const list = cobFiltered({ ignoreMonth: true }).filter(p => p.vencimento.startsWith(ym));
-  const days = new Date(y, m, 0).getDate();
-  let html = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'].map(d => `<div class="dow">${d}</div>`).join('');
-  for (let i = 0; i < startDow; i++) html += '<div class="day out"></div>';
-  for (let d = 1; d <= days; d++) {
-    const iso = `${ym}-${pad(d)}`;
-    const evs = list.filter(p => p.vencimento === iso);
-    html += `<div class="day ${iso === today() ? 'today' : ''}"><b>${d}</b>${evs.map(p => {
-      const e = effStatus(p); const cls = { pago: 'green', vencido: 'red', em_aberto: 'amber' }[e] || '';
-      return `<span class="event ${cls}" data-pid="${p.id}" title="${esc(cliById(p.cliente_id).nome)} · ${brl(p.valor)} · ${L.parc[e][0]}">${esc(cliById(p.cliente_id).nome)} · ${e === 'pago' ? 'Pago' : brl(p.valor).replace('R$', '').trim()}</span>`;
-    }).join('')}</div>`;
+const alternaSort = (st, k) => { st.dir = st.sort === k ? -st.dir : 1; st.sort = k; };
+const cmpTxt = (a, b) => collator.compare(a || '', b || '');
+const cmpData = (a, b, dir) => (!a || !b) ? (a ? -1 : b ? 1 : 0) : (a < b ? -1 : a > b ? 1 : 0) * dir; // sem data sempre no fim
+
+// janela padrão (<dialog>): cabeçalho, corpo com rolagem e rodapé fixo
+function janela({ rotulo = '', titulo, selos = '', corpo = '', acoes = [], largo = false, origem }) {
+  const d = document.createElement('dialog');
+  d.className = 'md' + (largo ? ' md-largo' : '');
+  d.setAttribute('aria-labelledby', 'mdT' + Date.now());
+  const tid = d.getAttribute('aria-labelledby');
+  d.innerHTML = `<div class="md-card"><header class="md-h"><div class="md-ht">${rotulo ? `<span class="is-mono">${rotulo}</span>` : ''}<h2 id="${tid}">${esc(titulo)}</h2>${selos ? `<div class="cl-tags">${selos}</div>` : ''}</div><button type="button" class="vc-icon cl-x" data-md-fechar aria-label="Fechar">${ico('fechar')}</button></header><div class="md-b modal-body">${corpo}</div><footer class="md-f"></footer></div>`;
+  const foot = $('.md-f', d);
+  const fechar = () => d.close();
+  for (const a of acoes) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'vc-btn ' + (a.cls || ''); b.innerHTML = a.label;
+    if (a.esquerda) b.style.marginRight = 'auto';
+    b.onclick = async () => { b.disabled = true; try { const r = a.onClick ? await a.onClick(d) : true; if (r !== false) fechar(); } finally { if (d.isConnected) b.disabled = false; } };
+    foot.append(b);
   }
-  const rest = (7 - ((startDow + days) % 7)) % 7;
-  for (let i = 0; i < rest; i++) html += '<div class="day out"></div>';
-  $('#cobCal').innerHTML = html;
+  if (!acoes.length) foot.remove();
+  d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-md-fechar]')) fechar(); });
+  d.addEventListener('close', () => {
+    d.remove();
+    if (!document.querySelector('dialog[open]')) document.body.classList.remove('dlg-aberto');
+    if (origem && document.contains(origem)) origem.focus();
+  });
+  document.body.append(d); // várias <dialog> abertas se empilham na camada superior pela ordem de abertura
+  d.showModal(); document.body.classList.add('dlg-aberto');
+  setTimeout(() => ($('.md-b input:not([type=checkbox]), .md-b select, .md-b textarea', d) || $('.md-f .primary', d) || $('[data-md-fechar]', d))?.focus(), 20);
+  return d;
 }
-$('#calPrev').onclick = () => { S.calMonth = shiftMonth(S.calMonth, -1); renderCalendar(); };
-$('#calNext').onclick = () => { S.calMonth = shiftMonth(S.calMonth, 1); renderCalendar(); };
-$('[data-name="Cobranças"]').addEventListener('click', e => {
-  const pay = e.target.closest('[data-pay]');
-  if (pay) return run(sb.from('parcelas').update({ status: 'pago', pago_em: today() }).eq('id', pay.dataset.pay), 'Parcela marcada como paga');
-  const t = e.target.closest('[data-pid]');
-  if (t) parcelaForm(S.parcelas.find(p => p.id === t.dataset.pid));
-});
-function parcelaForm(p) {
-  const isNew = !p; p ||= { status: 'a_vencer', numero: 1, vencimento: today(), cliente_id: $('#cobCliente').value };
-  const c = cliById(p.cliente_id);
-  modal({
-    title: isNew ? 'Nova parcela' : `${c.nome} · ${parcLabel(p)}`,
-    body: `${!isNew ? `<div class="kv"><div><small>SITUAÇÃO</small>${badge(...L.parc[effStatus(p)])}</div><div><small>CLIENTE</small><b>${esc(c.nome)}</b></div><div><small>PLANO</small><b>${esc(c.plano || '—')}</b></div></div>` : ''}
-    <form class="formgrid">
-      ${isNew ? `<label class="field full">CLIENTE *<select name="cliente_id" required>${clienteOptions(p.cliente_id)}</select></label>` : ''}
-      <label class="field">Nº DA PARCELA<input name="numero" type="number" min="1" required value="${esc(p.numero)}"></label>
-      <label class="field">TOTAL DE PARCELAS<input name="total" type="number" min="1" value="${esc(p.total ?? '')}"></label>
-      <label class="field">VENCIMENTO<input name="vencimento" type="date" required value="${esc(p.vencimento)}"></label>
-      <label class="field">VALOR (R$)<input name="valor" type="number" step="0.01" min="0" required value="${esc(p.valor ?? c.valor_parcela ?? '')}"></label>
-      <label class="field">STATUS<select name="status">${opts({ a_vencer: 'À vencer', em_aberto: 'Em aberto', pago: 'Pago' }, p.status)}</select></label>
-      <label class="field">PAGO EM<input name="pago_em" type="date" value="${esc(p.pago_em || '')}"></label>
-      <label class="field full">OBSERVAÇÃO<textarea name="observacao">${esc(p.observacao || '')}</textarea></label>
-    </form><p class="hint">Parcelas não pagas com vencimento passado aparecem automaticamente como <b>Vencido</b>.</p>`,
-    actions: [
-      ...(!isNew ? [{ label: 'Excluir', danger: true, left: true, onClick: () => confirmDel('Excluir esta parcela?') ? run(sb.from('parcelas').delete().eq('id', p.id), 'Parcela excluída') : false }] : []),
-      { label: 'Cancelar' },
-      ...(!isNew && p.status !== 'pago' ? [{ label: 'Marcar como pago', onClick: () => run(sb.from('parcelas').update({ status: 'pago', pago_em: today() }).eq('id', p.id), 'Parcela marcada como paga') }] : []),
-      {
-        label: isNew ? 'Criar parcela' : 'Salvar', primary: true, onClick: async root => {
-          if (!required(root)) return false;
-          const f = formData(root);
-          const row = { numero: parseInt(f.numero), total: parseInt(f.total) || null, vencimento: f.vencimento, valor: parseMoney(f.valor), status: f.status, pago_em: f.status === 'pago' ? (f.pago_em || today()) : null, observacao: f.observacao.trim() || null };
-          if (isNew) row.cliente_id = f.cliente_id;
-          return run(isNew ? sb.from('parcelas').insert(row) : sb.from('parcelas').update(row).eq('id', p.id), isNew ? 'Parcela criada' : 'Parcela atualizada');
-        }
-      }]
+const erroForm = (d, msgs) => { const box = $('.md-err', d); if (box) box.innerHTML = msgs.map(esc).join('<br>'); return !msgs.length; };
+async function copiarComAviso(txt, ok) { const r = await copiarTexto(txt).catch(() => false); toast(r ? ok : 'Não foi possível copiar. Selecione o texto e copie manualmente.', r ? 'ok' : 'err'); }
+const hojeMais = n => { const d = new Date(); d.setDate(d.getDate() + n); return isoDate(d); };
+const OPERADOR = () => { try { return localStorage.getItem('cis-operador') || ''; } catch (e) { return ''; } };
+
+/* ====================== COBRANÇAS ====================== */
+const ST_PARC = {
+  vencido: { l: 'Vencido', c: '#FF6B7A', o: 0 },
+  em_aberto: { l: 'Em aberto', c: '#6F9FFF', o: 1 },
+  a_vencer: { l: 'À vencer', c: '#8FA6D6', o: 2 },
+  pago: { l: 'Pago', c: '#4ADEDE', o: 3 },
+};
+const ORDEM_ST = ['vencido', 'em_aberto', 'a_vencer', 'pago'];
+const FORMAS = ['Pix', 'Boleto bancário', 'Cartão de crédito', 'Stripe', 'Transferência', 'Dinheiro'];
+const compDe = p => (p.competencia || p.vencimento).slice(0, 7);
+const parcRot = p => `${pad(p.numero)}/${pad(p.total || 12)}`;
+S.cob = { st: 'all', view: 'lista', cli: '', mes: '', dia: null, sort: 'status', dir: 1 };
+
+function cobBase() {
+  const f = S.cob;
+  return S.parcelas.filter(p => (!f.cli || p.cliente_id === f.cli) && (!f.mes || p.vencimento.startsWith(f.mes)) && (!f.dia || p.vencimento === f.dia));
+}
+function cobLista() {
+  const f = S.cob, l = cobBase().filter(p => f.st === 'all' || effStatus(p) === f.st);
+  const s = f.sort, d = f.dir, nome = p => cliById(p.cliente_id).nome;
+  return l.sort((a, b) => {
+    switch (s) {
+      case 'cliente': return cmpTxt(nome(a), nome(b)) * d || a.vencimento.localeCompare(b.vencimento);
+      case 'parcela': return (a.numero - b.numero) * d || cmpTxt(nome(a), nome(b));
+      case 'competencia': return compDe(a).localeCompare(compDe(b)) * d || cmpTxt(nome(a), nome(b));
+      case 'vencimento': return a.vencimento.localeCompare(b.vencimento) * d || cmpTxt(nome(a), nome(b));
+      case 'valor': return (num(a.valor) - num(b.valor)) * d;
+      case 'pago': return cmpData(a.pago_em, b.pago_em, d) || cmpTxt(nome(a), nome(b));
+      default: return (ST_PARC[effStatus(a)].o - ST_PARC[effStatus(b)].o) * d || a.vencimento.localeCompare(b.vencimento);
+    }
   });
 }
-$('#cobNew').onclick = () => parcelaForm();
-$('#cobExport').onclick = () => downloadXlsx(`cobrancas-${$('#cobMonth').value || 'todas'}.xlsx`, ['Cliente', 'CNPJ', 'Contrato', 'Parcela', 'Vencimento', 'Valor (R$)', 'Status', 'Pago em'],
-  cobFiltered().map(p => { const c = cliById(p.cliente_id); return [c.nome, c.cnpj || '', c.contrato || '', `${p.numero}${p.total ? '/' + p.total : ''}`, fmtDate(p.vencimento), num(p.valor), L.parc[effStatus(p)][0], p.pago_em ? fmtDate(p.pago_em) : '']; })).catch(fail);
+// atalho usado pelo Dashboard e pela ficha do cliente
+function cobAbrir(filtros = {}) {
+  Object.assign(S.cob, { st: 'all', view: 'lista', cli: '', mes: '', dia: null }, filtros);
+  renderCobrancas(); go('Cobranças');
+}
+
+function renderCobrancas() {
+  const f = S.cob, hj = new Date();
+  $$('[data-code]').forEach(e => (e.textContent = `IS/${e.dataset.code}-${pad(hj.getDate())}${pad(hj.getMonth() + 1)}`));
+  // filtros
+  const base = cobBase();
+  $('#cobSeg').innerHTML = segHTML([{ k: 'all', l: 'TODOS', n: base.length }].concat(['a_vencer', 'em_aberto', 'pago', 'vencido'].map(k => ({ k, l: ST_PARC[k].l.toUpperCase(), cor: ST_PARC[k].c, n: base.filter(p => effStatus(p) === k).length }))), f.st, 'data-cst');
+  $$('#cobViews [data-cview]').forEach(b => { b.classList.toggle('on', b.dataset.cview === f.view); b.setAttribute('aria-pressed', b.dataset.cview === f.view); });
+  $('#cobCliente').innerHTML = '<option value="">TODOS OS CLIENTES</option>' + S.clientes.slice().sort((a, b) => cmpTxt(a.nome, b.nome)).map(c => `<option value="${c.id}" ${c.id === f.cli ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+  const meses = [...new Set(S.parcelas.map(p => p.vencimento.slice(0, 7)))].sort();
+  $('#cobMes').innerHTML = '<option value="">TODOS OS MESES</option>' + meses.map(m => `<option value="${m}" ${m === f.mes ? 'selected' : ''}>${nomeMes(m)}</option>`).join('');
+  $('#cobDia').innerHTML = f.dia ? `<button type="button" class="fin-dia" data-limpar-dia aria-label="Remover filtro do dia ${fmtDate(f.dia)}">VENCIMENTO ${fmtDate(f.dia)} <span aria-hidden="true">✕</span></button>` : '';
+  // totais
+  const l = cobLista();
+  const soma = arr => arr.reduce((s, p) => s + num(p.valor), 0);
+  $('#cobTot').innerHTML = `${l.length} PARCELA${l.length === 1 ? '' : 'S'} · TOTAL ${brl(soma(l))} · RECEBIDO ${brl(soma(l.filter(p => p.status === 'pago')))} · <span class="bad">VENCIDO ${brl(soma(l.filter(p => effStatus(p) === 'vencido')))}</span>`;
+  const box = $('#cobView');
+  if (f.view === 'kanban') box.innerHTML = cobKanban(l);
+  else if (f.view === 'calendario') box.innerHTML = cobCalendario();
+  else box.innerHTML = cobTabela(l);
+  if (f.view === 'lista') cabecalho(COB_COLS, S.cob, '#cobHead', '#cobSortBar');
+}
+const COB_COLS = [
+  { k: 'cliente', l: 'Cliente', cls: 'c-cli' }, { k: 'parcela', l: 'Parcela' }, { k: 'competencia', l: 'Competência' }, { k: 'vencimento', l: 'Vencimento' },
+  { k: 'valor', l: 'Valor', cls: 'r' }, { k: 'status', l: 'Status' }, { k: 'pago', l: 'Pago em' }, { k: 'acoes', l: '', sort: false },
+];
+function cobTabela(l) {
+  return `<div class="cl-sortbar fin-sortbar" id="cobSortBar" role="group" aria-label="Ordenar lista"></div>
+  <div class="tc-tbl"><table class="fin-tbl"><thead><tr id="cobHead"></tr></thead><tbody>${l.length ? l.map(p => {
+    const c = cliById(p.cliente_id), st = ST_PARC[effStatus(p)];
+    return `<tr data-pid="${p.id}" tabindex="0" aria-label="Parcela ${parcRot(p)} de ${esc(c.nome)}">
+      <td class="c-cli">${cliNome(c)}</td><td data-l="PARCELA" class="mono">${parcRot(p)}</td><td data-l="COMPETÊNCIA" class="mono">${competencia(compDe(p) + '-01')}</td>
+      <td data-l="VENCIMENTO" class="mono">${fmtDate(p.vencimento)}</td><td data-l="VALOR" class="r">${brlR(p.valor)}</td><td data-l="STATUS">${chip(st.l, st.c)}</td>
+      <td data-l="PAGO EM" class="mono">${p.pago_em && p.status === 'pago' ? fmtDate(p.pago_em) : '—'}</td>
+      <td class="fin-acts">${p.status !== 'pago' ? `<button type="button" class="vc-btn fin-ok" data-baixar="${p.id}">Baixar</button>` : ''}<button type="button" class="vc-btn" data-detalhe="${p.id}">Detalhes</button></td></tr>`;
+  }).join('') : '<tr><td colspan="8" class="empty">Nenhuma parcela com esses filtros.</td></tr>'}</tbody></table></div>`;
+}
+function cobKanban(l) {
+  const cols = S.cob.st === 'all' ? ORDEM_ST : [S.cob.st];
+  return `<div class="fin-kanban">${cols.map(k => {
+    const st = ST_PARC[k], it = l.filter(p => effStatus(p) === k);
+    return `<section class="fin-col" style="--c:${st.c}" aria-label="${st.l}"><header><b>${st.l}</b><span class="is-mono">${it.length} · ${brl(it.reduce((s, p) => s + num(p.valor), 0))}</span></header><div class="fin-col-b">${it.length ? it.map(p => {
+      const c = cliById(p.cliente_id);
+      return `<button type="button" class="fin-card" data-detalhe="${p.id}"><b>${esc(c.nome)}</b><span class="is-mono">${parcRot(p)} · ${fmtDate(p.vencimento)}</span><span class="fin-money">${brl(p.valor)}</span></button>`;
+    }).join('') : '<p class="empty">—</p>'}</div></section>`;
+  }).join('')}</div>`;
+}
+function cobCalendario() {
+  const ym = S.cob.mes || thisMonth(), [y, m] = ym.split('-').map(Number);
+  const l = S.parcelas.filter(p => (!S.cob.cli || p.cliente_id === S.cob.cli) && (S.cob.st === 'all' || effStatus(p) === S.cob.st) && p.vencimento.startsWith(ym));
+  const first = new Date(y, m - 1, 1).getDay(), dias = new Date(y, m, 0).getDate();
+  const doDia = iso => l.filter(p => p.vencimento === iso).sort((a, b) => ST_PARC[effStatus(a)].o - ST_PARC[effStatus(b)].o);
+  const item = p => { const st = ST_PARC[effStatus(p)]; return `<button type="button" class="fin-ev" style="border-left-color:${st.c}" data-detalhe="${p.id}" title="${esc(cliById(p.cliente_id).nome)} · ${brl(p.valor)} · ${st.l}"><span>${esc(cliById(p.cliente_id).nome)}</span><span class="fin-money">${brl(p.valor).replace('R$', '').trim()}</span></button>`; };
+  let grid = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'].map(d => `<div class="fin-dow">${d}</div>`).join('');
+  for (let i = 0; i < first; i++) grid += '<div class="fin-day out"></div>';
+  let agenda = '';
+  for (let d = 1; d <= dias; d++) {
+    const iso = `${ym}-${pad(d)}`, ps = doDia(iso), tot = ps.reduce((s, p) => s + num(p.valor), 0);
+    grid += `<div class="fin-day ${iso === today() ? 'hoje' : ''}"><b>${d}</b>${ps.slice(0, 3).map(item).join('')}${ps.length > 3 ? `<button type="button" class="fin-mais" data-dia="${iso}">+${ps.length - 3} mais</button>` : ''}${ps.length ? `<span class="fin-dtot">${brl(tot)}</span>` : ''}</div>`;
+    if (ps.length) agenda += `<div class="fin-ag ${iso === today() ? 'hoje' : ''}"><div class="fin-ag-h"><b>${new Date(y, m - 1, d).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</b><span class="is-mono">${ps.length} · ${brl(tot)}</span></div>${ps.map(item).join('')}</div>`;
+  }
+  const resto = (7 - ((first + dias) % 7)) % 7; for (let i = 0; i < resto; i++) grid += '<div class="fin-day out"></div>';
+  return `<div class="fin-calh">${S.cob.mes ? `<button type="button" class="vc-icon" data-calnav="-1" aria-label="Mês anterior">${ico('voltar')}</button>` : ''}<b>${monthLabel(ym).replace(/^./, x => x.toUpperCase())}</b>${S.cob.mes ? `<button type="button" class="vc-icon" data-calnav="1" aria-label="Próximo mês" style="transform:scaleX(-1)">${ico('voltar')}</button>` : '<span class="is-mono fin-aviso">ESCOLHA UM MÊS NO FILTRO PARA NAVEGAR</span>'}</div>
+    <div class="fin-cal">${grid}</div><div class="fin-agenda">${agenda || '<p class="empty">Nenhuma parcela neste mês.</p>'}</div>`;
+}
+
+// eventos da tela de Cobranças
+const cobTela = $('[data-name="Cobranças"]');
+cobTela.addEventListener('click', e => {
+  const t = e.target;
+  const st = t.closest('[data-cst]'); if (st) { S.cob.st = st.dataset.cst; return renderCobrancas(); }
+  const vw = t.closest('[data-cview]'); if (vw) { S.cob.view = vw.dataset.cview; return renderCobrancas(); }
+  if (t.closest('[data-limpar-dia]')) { S.cob.dia = null; return renderCobrancas(); }
+  const nav = t.closest('[data-calnav]'); if (nav) { S.cob.mes = shiftMonth(S.cob.mes, +nav.dataset.calnav); return renderCobrancas(); }
+  const dia = t.closest('[data-dia]'); if (dia) { Object.assign(S.cob, { dia: dia.dataset.dia, view: 'lista', mes: dia.dataset.dia.slice(0, 7) }); return renderCobrancas(); }
+  const so = t.closest('[data-sort]'); if (so) { alternaSort(S.cob, so.dataset.sort); renderCobrancas(); $(`#cobHead [data-sort="${so.dataset.sort}"]`)?.focus(); return; }
+  const bx = t.closest('[data-baixar]'); if (bx) return baixaParcela(S.parcelas.find(p => p.id === bx.dataset.baixar), bx);
+  const dt = t.closest('[data-detalhe]'); if (dt) return detalheParcela(S.parcelas.find(p => p.id === dt.dataset.detalhe), dt);
+  const tr = t.closest('tr[data-pid]'); if (tr) return detalheParcela(S.parcelas.find(p => p.id === tr.dataset.pid), tr);
+  if (t.closest('[data-reload-cob]')) return refresh('Lista recarregada.');
+});
+cobTela.addEventListener('keydown', e => { const tr = e.target.closest('tr[data-pid]'); if (tr && e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); detalheParcela(S.parcelas.find(p => p.id === tr.dataset.pid), tr); } });
+$('#cobCliente').addEventListener('change', e => { S.cob.cli = e.target.value; renderCobrancas(); });
+$('#cobMes').addEventListener('change', e => { S.cob.mes = e.target.value; S.cob.dia = null; renderCobrancas(); });
+
+function resumoParcela(p) {
+  const c = cliById(p.cliente_id);
+  return [`Cliente: ${c.nome} (${fmtCnpj(c.cnpj)})`, `Parcela: ${parcRot(p)} · competência ${competencia(compDe(p) + '-01')}`, `Vencimento: ${fmtDate(p.vencimento)}`, `Valor: ${brl(p.valor)}`, `Status: ${ST_PARC[effStatus(p)].l}${p.status === 'pago' && p.pago_em ? ` em ${fmtDate(p.pago_em)}` : ''}`].join('\n');
+}
+function detalheParcela(p, origem) {
+  if (!p) return;
+  const c = cliById(p.cliente_id), e = effStatus(p), st = ST_PARC[e], pago = p.status === 'pago';
+  const atraso = e === 'vencido' ? diasEntre(p.vencimento, today()) : pago && p.pago_em ? Math.max(0, diasEntre(p.vencimento, p.pago_em)) : 0;
+  janela({
+    rotulo: `PARCELA ${parcRot(p)} · ${nomeMes(compDe(p))}`, titulo: c.nome, selos: chip(st.l, st.c), origem,
+    corpo: `<div class="cl-grid g-3">${campo('CNPJ', `<span class="mono">${esc(fmtCnpj(c.cnpj))}</span>`)}${campo('COMPETÊNCIA', competencia(compDe(p) + '-01'))}${campo('VENCIMENTO', fmtDate(p.vencimento))}${campo('VALOR', brl(p.valor))}${campo('PAGO EM', pago && p.pago_em ? fmtDate(p.pago_em) : '—')}${campo('DIAS EM ATRASO', atraso ? `${atraso} dia${atraso === 1 ? '' : 's'}` : '—')}</div>
+      ${pago && (p.pago_valor != null || p.forma_pagamento) ? `<p class="cl-nota">Baixa: ${p.pago_valor != null ? `<b>${brl(p.pago_valor)}</b>` : ''}${p.forma_pagamento ? ` via <b>${esc(p.forma_pagamento)}</b>` : ''}.</p>` : ''}`,
+    acoes: [
+      { label: 'Excluir', cls: 'fin-del', esquerda: true, onClick: () => confirmDel('Excluir esta parcela?') ? run(sb.from('parcelas').delete().eq('id', p.id), 'Parcela excluída.') : false },
+      ...(pago ? [{ label: 'Desfazer baixa', onClick: () => run(sb.from('parcelas').update({ status: 'a_vencer', pago_em: null, pago_valor: null, forma_pagamento: null }).eq('id', p.id), 'Baixa desfeita.') }] : []),
+      { label: 'Copiar resumo', onClick: async () => { await copiarComAviso(resumoParcela(p), 'Resumo copiado.'); return false; } },
+      ...(!pago ? [{ label: 'Registrar pagamento', cls: 'primary', onClick: d => { d.close(); baixaParcela(p, origem); } }] : []),
+    ],
+  });
+}
+function baixaParcela(p, origem) {
+  if (!p) return;
+  const c = cliById(p.cliente_id);
+  janela({
+    rotulo: `BAIXA MANUAL · PARCELA ${parcRot(p)}`, titulo: c.nome, selos: chip(ST_PARC[effStatus(p)].l, ST_PARC[effStatus(p)].c), origem,
+    corpo: `<form class="md-form g2" onsubmit="return false">
+      <label class="field">DATA DO PAGAMENTO *<input name="data" type="date" required value="${today()}" max="${today()}"></label>
+      <label class="field">VALOR PAGO (R$) *<input name="valor" type="number" step="0.01" min="0.01" required value="${num(p.valor).toFixed(2)}"></label>
+      <label class="field full">FORMA DE PAGAMENTO *<select name="forma" required><option value="">Selecione…</option>${FORMAS.map(fp => `<option ${c.pagamento_meio === fp ? 'selected' : ''}>${fp}</option>`).join('')}</select></label>
+      <p class="md-hint full">Valor da parcela: ${brl(p.valor)} · vencimento ${fmtDate(p.vencimento)}</p>
+      <div class="md-err full" role="alert"></div></form>`,
+    acoes: [{ label: 'Cancelar' }, {
+      label: 'Registrar pagamento', cls: 'primary', onClick: async d => {
+        const f = Object.fromEntries(new FormData($('form', d)).entries()), v = parseMoney(f.valor), err = [];
+        if (!f.data) err.push('Informe a data do pagamento.'); else if (f.data > today()) err.push('A data do pagamento não pode ser futura.');
+        if (!(v > 0)) err.push('Informe o valor pago.');
+        if (!f.forma) err.push('Escolha a forma de pagamento.');
+        if (!erroForm(d, err)) return false;
+        return run(sb.from('parcelas').update({ status: 'pago', pago_em: f.data, pago_valor: v, forma_pagamento: f.forma }).eq('id', p.id), `Pagamento registrado para ${c.nome}.`);
+      }
+    }],
+  });
+}
+function novaParcela() {
+  const prox = shiftMonth(thisMonth(), 1);
+  const d = janela({
+    rotulo: 'COBRANÇAS', titulo: 'Nova parcela', origem: $('#cobNew'),
+    corpo: `<form class="md-form g2" onsubmit="return false">
+      <label class="field full">CLIENTE *<select name="cliente_id" required><option value="">Selecione…</option>${S.clientes.slice().sort((a, b) => cmpTxt(a.nome, b.nome)).map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
+      <label class="field">COMPETÊNCIA *<input name="competencia" type="month" required value="${prox}"></label>
+      <label class="field">VENCIMENTO *<input name="vencimento" type="date" required value="${prox}-10"></label>
+      <label class="field">VALOR (R$) *<input name="valor" type="number" step="0.01" min="0.01" required></label>
+      <label class="field">Nº DA PARCELA<input name="numero" type="number" min="1" max="12" value="1"></label>
+      <div class="md-err full" role="alert"></div></form>`,
+    acoes: [{ label: 'Cancelar' }, {
+      label: 'Criar parcela', cls: 'primary', onClick: async d => {
+        const f = Object.fromEntries(new FormData($('form', d)).entries()), v = parseMoney(f.valor), n = parseInt(f.numero) || 1, err = [];
+        if (!f.cliente_id) err.push('Escolha o cliente.');
+        if (!f.competencia) err.push('Informe a competência.');
+        if (!f.vencimento) err.push('Informe o vencimento.');
+        if (!(v > 0)) err.push('O valor precisa ser maior que zero.');
+        if (n < 1 || n > 12) err.push('O nº da parcela vai de 1 a 12.');
+        if (!erroForm(d, err)) return false;
+        const c = cliById(f.cliente_id);
+        const { error } = await sb.from('parcelas').insert({ cliente_id: f.cliente_id, numero: n, total: c.prazo_meses || 12, competencia: f.competencia + '-01', vencimento: f.vencimento, valor: v, status: 'a_vencer' });
+        if (error) { fail(error); return false; }
+        Object.assign(S.cob, { mes: f.vencimento.slice(0, 7), dia: null, cli: '', st: 'all' });
+        await refresh(`Parcela criada para ${c.nome}.`);
+      }
+    }],
+  });
+  const form = $('form', d), sel = $('[name=cliente_id]', form), comp = $('[name=competencia]', form);
+  const preenche = () => {
+    const c = S.clientes.find(x => x.id === sel.value); if (!c) return;
+    $('[name=valor]', form).value = num(c.valor_parcela).toFixed(2);
+    const diaV = c.inicio_contrato ? +c.inicio_contrato.slice(8) : 10, [yy, mm] = comp.value.split('-').map(Number);
+    if (comp.value) $('[name=vencimento]', form).value = `${comp.value}-${pad(Math.min(diaV, new Date(yy, mm, 0).getDate()))}`;
+    const usados = S.parcelas.filter(p => p.cliente_id === c.id).map(p => p.numero);
+    $('[name=numero]', form).value = Math.min(12, (usados.length ? Math.max(...usados) : 0) + 1);
+  };
+  sel.onchange = preenche; comp.onchange = preenche;
+}
+$('#cobNew').onclick = () => novaParcela();
+$('#cobExport').onclick = () => downloadXlsx(`cobrancas-${S.cob.mes || 'todos-os-meses'}.xlsx`, ['Cliente', 'CNPJ', 'Parcela', 'Competência', 'Vencimento', 'Valor (R$)', 'Status', 'Pago em'],
+  cobLista().map(p => { const c = cliById(p.cliente_id); return [c.nome, fmtCnpj(c.cnpj), parcRot(p), competencia(compDe(p) + '-01'), fmtDate(p.vencimento), num(p.valor), ST_PARC[effStatus(p)].l, p.status === 'pago' && p.pago_em ? fmtDate(p.pago_em) : '']; })).catch(fail);
 
 /* ====================== TENTATIVAS DE CONTATO (dashboard 03A) ====================== */
 // Cores fixas desta tela (iguais em todos os blocos)
@@ -1247,164 +1404,360 @@ const exportTenXlsx = () => {
 };
 
 /* ====================== ACORDOS ====================== */
-['#acoSearch', '#acoStatus'].forEach(s => $(s).addEventListener('input', () => renderAcordos()));
-function renderAcordos() {
-  const q = norm($('#acoSearch').value), st = $('#acoStatus').value;
-  const list = S.acordos.filter(a => (!st || a.status === st) && (!q || norm(cliById(a.cliente_id).nome).includes(q))).reverse();
-  $('#acoBody').innerHTML = list.length ? list.map(a => {
-    const ps = a.acordo_parcelas; const [l, cl] = L.acordo[a.status];
-    const parc = ps.length ? (ps.every(p => num(p.valor) === num(ps[0].valor)) ? `${ps.length}× ${brl(ps[0].valor)}` : `${ps.length} parcelas`) : '—';
-    return `<tr class="clickable ${S.selAcordo === a.id ? 'selected' : ''}" data-aid="${a.id}"><td>${esc(cliById(a.cliente_id).nome)}</td><td>${brl(a.valor_total)}</td><td>${parc}</td><td>${badge(l, cl)}</td><td><button>Ver acordo</button></td></tr>`;
-  }).join('') : `<tr><td colspan="5" class="empty">Nenhum acordo encontrado.</td></tr>`;
-  renderAcordoDetail();
-}
-$('#acoBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-aid]'); if (tr) { S.selAcordo = tr.dataset.aid; renderAcordos(); } });
-function renderAcordoDetail() {
-  const box = $('#acoDetail'); const a = S.acordos.find(x => x.id === S.selAcordo);
-  if (!a) { box.innerHTML = '<h2>Condições da negociação</h2><p>Selecione um acordo para ver as parcelas.</p>'; return; }
-  const pago = a.acordo_parcelas.filter(p => p.status === 'pago').reduce((s, p) => s + num(p.valor), 0);
-  box.innerHTML = `<div class="panelhead"><div><h2>Condições da negociação</h2><p>${esc(cliById(a.cliente_id).nome)} · ${brl(pago)} pagos de ${brl(a.valor_total)}</p></div>${badge(...L.acordo[a.status])}</div>
-  ${a.observacao ? `<p class="hint">${esc(a.observacao)}</p>` : ''}
-  <div class="installments" style="margin-top:16px">${a.acordo_parcelas.map(p => {
-    const venc = p.status !== 'pago' && p.vencimento < today();
-    const [l, cl] = venc ? ['Vencido', 'red'] : L.acParc[p.status];
-    return `<div class="installment"><span>Parcela ${p.numero}</span><b>${brl(p.valor)}</b>${badge(l, cl)}<div class="acts"><small>${fmtDate(p.status === 'pago' && p.pago_em ? p.pago_em : p.vencimento)}</small>${p.status !== 'pago' ? `<button data-appay="${p.id}" title="Marcar como paga">${ico('sucesso')}</button>` : `<button data-apundo="${p.id}" title="Desfazer pagamento">${ico('voltar')}</button>`}</div></div>`;
-  }).join('') || '<p class="empty">Sem parcelas.</p>'}</div>
-  <div class="btnrow" style="margin-top:16px">${a.status !== 'pago' ? `<button data-ast="pago">${ico('sucesso')} Marcar acordo pago</button>` : ''}${a.status !== 'rejeitado' ? `<button data-ast="rejeitado">${ico('cancelamentos')} Rejeitado</button>` : ''}${a.status !== 'ofertado' ? `<button data-ast="ofertado">${ico('pendente')} Voltar para ofertado</button>` : ''}<button data-aedit>${ico('editar')} Editar</button><button data-adel class="danger">${ico('excluir')} Excluir</button></div>`;
-  box.onclick = async e => {
-    const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.appay) {
-      await run(sb.from('acordo_parcelas').update({ status: 'pago', pago_em: today() }).eq('id', t.dataset.appay), 'Parcela do acordo paga');
-      const ac = S.acordos.find(x => x.id === a.id);
-      if (ac && ac.status === 'ofertado' && ac.acordo_parcelas.every(p => p.status === 'pago')) run(sb.from('acordos').update({ status: 'pago' }).eq('id', a.id), 'Todas as parcelas pagas: acordo marcado como pago');
+const ST_ACO = { ofertado: { l: 'Acordo ofertado', c: '#F5C451', o: 0 }, pago: { l: 'Acordo pago', c: '#4ADEDE', o: 1 }, rejeitado: { l: 'Rejeitado', c: '#FF6B7A', o: 2 } };
+const DESCONTO_MAX = 50, PARCELAS_MAX = 12;
+const acoCod = a => '#AC-' + String(a.codigo ?? 0).padStart(4, '0');
+const acoCrono = a => a.acordo_parcelas.slice().sort((x, y) => (y.entrada - x.entrada) || x.numero - y.numero);
+const acoNumParc = a => a.numero_parcelas || a.acordo_parcelas.filter(p => !p.entrada).length;
+const acoEntrada = a => num(a.entrada) || num(a.acordo_parcelas.find(p => p.entrada)?.valor);
+const acoParcLabel = a => `${acoEntrada(a) ? 'Entrada + ' : ''}${acoNumParc(a)}×`;
+S.aco = { st: 'all', q: '', sort: 'data', dir: -1 };
+
+function acoLista() {
+  const f = S.aco, q = norm(f.q);
+  const base = S.acordos.filter(a => !q || norm(cliById(a.cliente_id).nome).includes(q));
+  const l = base.filter(a => f.st === 'all' || a.status === f.st);
+  const prog = a => { const c = a.acordo_parcelas; return c.length ? c.filter(p => p.status === 'pago').length / c.length : 0; };
+  l.sort((a, b) => {
+    switch (f.sort) {
+      case 'cliente': return cmpTxt(cliById(a.cliente_id).nome, cliById(b.cliente_id).nome) * f.dir;
+      case 'valor': return (num(a.valor_total) - num(b.valor_total)) * f.dir;
+      case 'parcelas': return (prog(a) - prog(b)) * f.dir || (acoNumParc(a) - acoNumParc(b)) * f.dir;
+      case 'status': return (ST_ACO[a.status].o - ST_ACO[b.status].o) * f.dir || b.created_at.localeCompare(a.created_at);
+      default: return a.created_at.localeCompare(b.created_at) * f.dir;
     }
-    if (t.dataset.apundo) run(sb.from('acordo_parcelas').update({ status: 'a_vencer', pago_em: null }).eq('id', t.dataset.apundo), 'Pagamento desfeito');
-    if (t.dataset.ast) run(sb.from('acordos').update({ status: t.dataset.ast }).eq('id', a.id), 'Status do acordo atualizado');
-    if ('aedit' in t.dataset) acordoForm(a);
-    if ('adel' in t.dataset && confirmDel('Excluir este acordo e suas parcelas?')) { S.selAcordo = null; run(sb.from('acordos').delete().eq('id', a.id), 'Acordo excluído'); }
-  };
-}
-function acordoForm(a) {
-  const isNew = !a;
-  const first = a?.acordo_parcelas[0];
-  modal({
-    title: isNew ? 'Ofertar acordo' : 'Editar acordo · ' + cliById(a.cliente_id).nome,
-    body: `<form class="formgrid">
-      <label class="field full">CLIENTE *<select name="cliente_id" required ${isNew ? '' : 'disabled'}>${clienteOptions(a?.cliente_id || S.selCliente)}</select></label>
-      <label class="field">VALOR TOTAL (R$)<input name="valor_total" type="number" step="0.01" min="0.01" required value="${esc(a?.valor_total ?? '')}"></label>
-      <label class="field">Nº DE PARCELAS<input name="n" type="number" min="1" max="60" required value="${esc(a?.acordo_parcelas.length || 3)}"></label>
-      <label class="field">1º VENCIMENTO<input name="venc" type="date" required value="${esc(first?.vencimento || addMonths(today(), 0))}"></label>
-      <label class="field full">OBSERVAÇÃO<textarea name="observacao">${esc(a?.observacao || '')}</textarea></label></form>
-      <p class="hint" id="acoHint">${isNew ? 'Escolha o cliente para sugerir o valor das parcelas vencidas.' : 'Ao salvar, as parcelas do acordo são recriadas com os novos valores e as que já estavam pagas continuam pagas.'}</p>`,
-    actions: [{ label: 'Cancelar' }, {
-      label: isNew ? 'Ofertar acordo' : 'Salvar', primary: true, onClick: async root => {
-        if (!required(root)) return false;
-        const f = formData(root); const total = parseMoney(f.valor_total), n = parseInt(f.n);
-        const base = Math.floor((total / n) * 100) / 100;
-        const mk = id => Array.from({ length: n }, (_, i) => {
-          const old = a?.acordo_parcelas[i];
-          const pago = old?.status === 'pago';
-          return { acordo_id: id, numero: i + 1, valor: i === n - 1 ? +(total - base * (n - 1)).toFixed(2) : base, vencimento: addMonths(f.venc, i), status: pago ? 'pago' : i === 0 ? 'a_vencer' : 'pendente', pago_em: pago ? old.pago_em : null };
-        });
-        if (isNew) {
-          const { data, error } = await sb.from('acordos').insert({ cliente_id: f.cliente_id, valor_total: total, status: 'ofertado', observacao: f.observacao.trim() || null }).select().single();
-          if (error) { fail(error); return false; }
-          S.selAcordo = data.id;
-          return run(sb.from('acordo_parcelas').insert(mk(data.id)), 'Acordo ofertado');
-        }
-        const { error } = await sb.from('acordos').update({ valor_total: total, observacao: f.observacao.trim() || null }).eq('id', a.id);
-        if (error) { fail(error); return false; }
-        const { error: e2 } = await sb.from('acordo_parcelas').delete().eq('acordo_id', a.id);
-        if (e2) { fail(e2); return false; }
-        return run(sb.from('acordo_parcelas').insert(mk(a.id)), 'Acordo atualizado');
-      }
-    }]
   });
-  if (isNew) {
-    const sel = $('.modal select[name="cliente_id"]');
-    const sug = () => {
-      const v = vencidasDe(sel.value); const tot = v.reduce((s, p) => s + num(p.valor), 0);
-      $('#acoHint').textContent = sel.value ? (v.length ? `${v.length} parcela(s) vencida(s) somando ${brl(tot)}.` : 'Este cliente não tem parcelas vencidas.') : '';
-      const inp = $('.modal input[name="valor_total"]'); if (tot && !inp.value) inp.value = tot.toFixed(2);
-    };
-    sel.onchange = sug; if (sel.value) sug();
-  }
+  return { base, l };
 }
-$('#acoNew').onclick = () => acordoForm();
+const ACO_COLS = [{ k: 'cliente', l: 'Cliente', cls: 'c-cli' }, { k: 'valor', l: 'Valor', cls: 'r' }, { k: 'parcelas', l: 'Parcelas' }, { k: 'status', l: 'Status' }];
+function renderAcordos() {
+  const { base, l } = acoLista();
+  $('#acoSeg').innerHTML = segHTML([{ k: 'all', l: 'TODOS', n: base.length }].concat(Object.entries(ST_ACO).map(([k, s]) => ({ k, l: s.l.toUpperCase(), cor: s.c, n: base.filter(a => a.status === k).length }))), S.aco.st, 'data-ast');
+  $('#acoCount').textContent = `${l.length} ACORDO${l.length === 1 ? '' : 'S'} · ${brl(l.reduce((s, a) => s + num(a.valor_total), 0))}`;
+  cabecalho(ACO_COLS, S.aco, '#acoHead', '#acoSortBar');
+  $('#acoBody').innerHTML = l.length ? l.map(a => {
+    const c = cliById(a.cliente_id), st = ST_ACO[a.status], cr = a.acordo_parcelas, pagas = cr.filter(p => p.status === 'pago').length;
+    return `<tr data-aid="${a.id}" tabindex="0" class="${S.selAcordo === a.id ? 'sel' : ''}" aria-label="Acordo ${acoCod(a)} de ${esc(c.nome)}">
+      <td class="c-cli"><b class="fin-nome">${esc(c.nome)}</b><span class="fin-cnpj">${acoCod(a)} · ${fmtDate(a.created_at)}</span></td>
+      <td data-l="VALOR" class="r">${brlR(a.valor_total)}${num(a.desconto_percentual) > 0 ? `<span class="fin-sub">−${fmtPct(a.desconto_percentual)} de ${brl(a.divida_original)}</span>` : ''}</td>
+      <td data-l="PARCELAS"><span class="mono">${acoParcLabel(a)}</span>${a.status !== 'rejeitado' && cr.length ? `<span class="fin-prog" role="img" aria-label="${pagas} de ${cr.length} pagas"><i style="width:${(pagas / cr.length) * 100}%"></i></span><span class="fin-sub">${pagas}/${cr.length} pagas</span>` : ''}</td>
+      <td data-l="STATUS">${chip(st.l, st.c)}</td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="empty">Nenhum acordo com esses filtros.</td></tr>';
+  renderAcordoDetalhe();
+}
+function renderAcordoDetalhe() {
+  const box = $('#acoDetail'), a = S.acordos.find(x => x.id === S.selAcordo);
+  if (!a) { box.innerHTML = `<div class="ac-vazio">${ico('acordos')}<p>Selecione um acordo para ver as parcelas.</p></div>`; return; }
+  const c = cliById(a.cliente_id), st = ST_ACO[a.status], n = acoNumParc(a), ent = acoEntrada(a);
+  const desc = num(a.desconto_percentual), div = num(a.divida_original) || num(a.valor_total);
+  const parcVal = a.acordo_parcelas.find(p => !p.entrada)?.valor;
+  const originais = (a.parcelas_originais || []).map(id => S.parcelas.find(p => p.id === id)).filter(Boolean);
+  const situ = p => p.status === 'pago' ? chip('Pago', '#4ADEDE') : p.status === 'cancelada' ? chip('Cancelada', '#8FA6D6') : chip(p.vencimento < today() ? 'Atrasada' : 'Aguardando', p.vencimento < today() ? '#FF6B7A' : '#F5C451');
+  box.innerHTML = `
+    <div class="ac-h"><span class="is-mono">MOD/02 · CONDIÇÕES · ${acoCod(a)}</span><h2>${esc(c.nome)}</h2>${chip(st.l, st.c)}</div>
+    <div class="cl-grid g-2">
+      ${campo('DÍVIDA ORIGINAL', brl(div))}${campo('DESCONTO', desc ? `${fmtPct(desc)} (−${brl(div - num(a.valor_total))})` : 'Sem desconto')}
+      ${campo('VALOR NEGOCIADO', brl(a.valor_total))}${campo('ENTRADA', ent ? brl(ent) : 'Sem entrada')}
+      ${campo('PARCELAMENTO', parcVal != null ? `${n}× de ${brl(parcVal)}` : `${n}×`)}${a.status === 'ofertado' ? campo('VÁLIDA ATÉ', fmtDate(a.validade)) : campo('OFERTADO EM', fmtDate(a.created_at))}
+    </div>
+    ${a.status === 'rejeitado' && a.motivo_recusa ? `<div class="ac-recusa"><small class="is-mono">MOTIVO DA RECUSA</small><p>${esc(a.motivo_recusa)}</p></div>` : ''}
+    <h3 class="cl-bloco is-mono">PARCELAS ORIGINAIS NEGOCIADAS</h3>
+    ${originais.length ? `<div class="tc-tbl"><table class="ac-mini"><thead><tr><th>COMPETÊNCIA</th><th>VENC. ORIGINAL</th><th class="r">VALOR</th></tr></thead><tbody>${originais.map(p => `<tr><td class="mono">${competencia(compDe(p) + '-01')}</td><td class="mono">${fmtDate(p.vencimento)}</td><td class="r">${brlR(p.valor)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="fin-sub">Não informadas neste acordo.</p>'}
+    <h3 class="cl-bloco is-mono">CRONOGRAMA DO ACORDO</h3>
+    <div class="tc-tbl"><table class="ac-mini"><thead><tr><th>Nº</th><th>VENC.</th><th class="r">VALOR (R$)</th><th>SITUAÇÃO</th></tr></thead><tbody>${acoCrono(a).map(p => `<tr><td class="mono">${p.entrada ? 'Entrada' : `${p.numero}/${n}`}</td><td class="mono" title="${fmtDate(p.status === 'pago' && p.pago_em ? p.pago_em : p.vencimento)}">${fmtDate(p.status === 'pago' && p.pago_em ? p.pago_em : p.vencimento).replace(/\/(\d{2})(\d{2})$/, '/$2')}</td><td class="r"><span class="fin-money">${brl(p.valor).replace('R$', '').trim()}</span></td><td>${situ(p)}${a.status === 'ofertado' && p.status !== 'pago' && p.status !== 'cancelada' ? ` <button type="button" class="ac-bx" data-appay="${p.id}" title="Registrar pagamento desta parcela" aria-label="Registrar pagamento desta parcela">${ico('sucesso')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    <p class="fin-sub ac-rod">Ofertado por ${esc(a.criado_por || 'operador não informado')} em ${fmtDate(a.created_at)}.</p>
+    ${a.status === 'ofertado' ? `<div class="ac-acoes"><button type="button" class="vc-btn" data-aco="copiar">${ico('copiar')}<span>Copiar proposta</span></button><button type="button" class="vc-btn fin-del" data-aco="rejeitar">Marcar como rejeitado</button><button type="button" class="vc-btn primary" data-aco="pago">Marcar como pago</button></div>` : ''}
+    <button type="button" class="ac-excluir" data-aco="excluir">Excluir acordo</button>`;
+}
+function textoProposta(a) {
+  const c = cliById(a.cliente_id), n = acoNumParc(a);
+  return [`Proposta de acordo · ${c.nome} (${fmtCnpj(c.cnpj)})`, `Dívida original: ${brl(num(a.divida_original) || a.valor_total)}`, `Desconto: ${fmtPct(a.desconto_percentual)}`, `Valor negociado: ${brl(a.valor_total)}`,
+    ...acoCrono(a).map(p => p.entrada ? `Entrada: ${brl(p.valor)} em ${fmtDate(p.vencimento)}` : `Parcela ${p.numero}/${n}: ${brl(p.valor)} em ${fmtDate(p.vencimento)}`),
+    `Proposta válida até ${fmtDate(a.validade)}.`].join('\n');
+}
+const acoTela = $('[data-name="Acordos"]');
+function selecionaAcordo(id) {
+  S.selAcordo = id; renderAcordos();
+  if (matchMedia('(max-width: 1180px)').matches) $('#acoDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+acoTela.addEventListener('click', async e => {
+  const t = e.target;
+  const st = t.closest('[data-ast]'); if (st) { S.aco.st = st.dataset.ast; return renderAcordos(); }
+  const so = t.closest('[data-sort]'); if (so) { alternaSort(S.aco, so.dataset.sort); renderAcordos(); $(`#acoHead [data-sort="${so.dataset.sort}"]`)?.focus(); return; }
+  const tr = t.closest('tr[data-aid]'); if (tr) return selecionaAcordo(tr.dataset.aid);
+  const a = S.acordos.find(x => x.id === S.selAcordo); if (!a) return;
+  const pay = t.closest('[data-appay]');
+  if (pay) {
+    await run(sb.from('acordo_parcelas').update({ status: 'pago', pago_em: today() }).eq('id', pay.dataset.appay), 'Parcela do acordo baixada.');
+    const ac = S.acordos.find(x => x.id === a.id);
+    if (ac && ac.status === 'ofertado' && ac.acordo_parcelas.every(p => p.status === 'pago')) quitarAcordo(ac, true);
+    return;
+  }
+  const ac = t.closest('[data-aco]')?.dataset.aco; if (!ac) return;
+  const c = cliById(a.cliente_id);
+  if (ac === 'copiar') return copiarComAviso(textoProposta(a), 'Proposta copiada.');
+  if (ac === 'pago') return quitarAcordo(a);
+  if (ac === 'excluir') { if (confirmDel(`Excluir o acordo ${acoCod(a)} de ${c.nome}?`)) { S.selAcordo = null; run(sb.from('acordos').delete().eq('id', a.id), 'Acordo excluído.'); } return; }
+  if (ac === 'rejeitar') janela({
+    rotulo: `ACORDO ${acoCod(a)}`, titulo: 'Marcar como rejeitado', selos: chip(c.nome, '#8FA6D6'), origem: t.closest('button'),
+    corpo: `<form class="md-form" onsubmit="return false"><label class="field full">MOTIVO DA RECUSA *<textarea name="motivo" rows="4" placeholder="Ex.: cliente pediu prazo maior"></textarea></label><div class="md-err" role="alert"></div></form>`,
+    acoes: [{ label: 'Cancelar' }, { label: 'Marcar como rejeitado', cls: 'primary', onClick: async d => {
+      const motivo = $('[name=motivo]', d).value.trim();
+      if (!erroForm(d, motivo ? [] : ['Informe o motivo da recusa.'])) return false;
+      const { error } = await sb.from('acordos').update({ status: 'rejeitado', motivo_recusa: motivo }).eq('id', a.id);
+      if (error) { fail(error); return false; }
+      return run(sb.from('acordo_parcelas').update({ status: 'cancelada' }).eq('acordo_id', a.id).neq('status', 'pago'), `Acordo de ${c.nome} marcado como rejeitado.`);
+    } }],
+  });
+});
+acoTela.addEventListener('keydown', e => { const tr = e.target.closest('tr[data-aid]'); if (tr && e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selecionaAcordo(tr.dataset.aid); } });
+$('#acoSearch').addEventListener('input', e => { S.aco.q = e.target.value; renderAcordos(); });
+
+// Quitar: acordo pago, cronograma pago e as parcelas originais baixadas como "Acordo #AC-…"
+async function quitarAcordo(a, automatico = false) {
+  const c = cliById(a.cliente_id);
+  if (!automatico && !confirm(`Marcar o acordo ${acoCod(a)} de ${c.nome} como pago (quitado)?\n\nAs parcelas do acordo e as parcelas originais negociadas serão baixadas com a data de hoje.`)) return;
+  const hj = today();
+  const r1 = await sb.from('acordo_parcelas').update({ status: 'pago', pago_em: hj }).eq('acordo_id', a.id).neq('status', 'pago');
+  if (r1.error) return fail(r1.error);
+  if ((a.parcelas_originais || []).length) {
+    const r2 = await sb.from('parcelas').update({ status: 'pago', pago_em: hj, forma_pagamento: `Acordo ${acoCod(a)}` }).in('id', a.parcelas_originais).neq('status', 'pago');
+    if (r2.error) return fail(r2.error);
+  }
+  return run(sb.from('acordos').update({ status: 'pago' }).eq('id', a.id), `Acordo de ${c.nome} marcado como pago.`);
+}
+
+function ofertarAcordo() {
+  const elegiveis = S.clientes.filter(c => vencidasDe(c.id).length && !S.acordos.some(a => a.cliente_id === c.id && a.status === 'ofertado')).sort((a, b) => cmpTxt(a.nome, b.nome));
+  const d = janela({
+    rotulo: 'ACORDOS', titulo: 'Ofertar acordo', largo: true, origem: $('#acoNew'),
+    corpo: `<div class="md-split"><form class="md-form g2" onsubmit="return false">
+      <label class="field full">CLIENTE INADIMPLENTE *<select name="cliente_id"><option value="">${elegiveis.length ? 'Selecione…' : 'Nenhum cliente com parcelas vencidas sem acordo em aberto'}</option>${elegiveis.map(c => { const n = vencidasDe(c.id).length; return `<option value="${c.id}">${esc(c.nome)} · ${n} parcela${n > 1 ? 's' : ''}</option>`; }).join('')}</select></label>
+      <fieldset class="field full ac-venc"><legend>PARCELAS VENCIDAS</legend><div id="acVenc"><p class="fin-sub">Escolha o cliente.</p></div></fieldset>
+      <label class="field">DESCONTO (%)<input name="desconto" type="number" min="0" max="${DESCONTO_MAX}" step="0.5" value="0"></label>
+      <label class="field">ENTRADA (R$)<input name="entrada" type="number" min="0" step="0.01" value="0"></label>
+      <label class="field">Nº DE PARCELAS<select name="n">${Array.from({ length: PARCELAS_MAX }, (_, i) => `<option value="${i + 1}" ${i === 2 ? 'selected' : ''}>${i + 1}×</option>`).join('')}</select></label>
+      <label class="field">1º VENCIMENTO *<input name="venc" type="date" min="${today()}" value="${hojeMais(10)}"></label>
+      <label class="field">PROPOSTA VÁLIDA ATÉ *<input name="validade" type="date" min="${today()}" value="${hojeMais(5)}"></label>
+      <label class="field">OFERTADO POR<input name="operador" value="${esc(OPERADOR())}" placeholder="Seu nome"></label>
+      <div class="md-err full" role="alert"></div></form>
+      <aside class="md-prev" id="acPrev" aria-live="polite"></aside></div>`,
+    acoes: [{ label: 'Cancelar' }, { label: 'Ofertar acordo', cls: 'primary', onClick: async d => {
+      const v = calcOferta(d); if (!erroForm(d, v.erros)) return false;
+      const op = $('[name=operador]', d).value.trim(); try { if (op) localStorage.setItem('cis-operador', op); } catch (e) { }
+      const { data, error } = await sb.from('acordos').insert({ cliente_id: v.cliente.id, status: 'ofertado', valor_total: v.negociado, divida_original: v.divida, desconto_percentual: v.desc, entrada: v.entrada, numero_parcelas: v.n, primeiro_vencimento: v.venc, validade: v.validade, criado_por: op || null, parcelas_originais: v.sel.map(p => p.id) }).select().single();
+      if (error) { fail(error); return false; }
+      const { error: e2 } = await sb.from('acordo_parcelas').insert(v.crono.map(p => ({ acordo_id: data.id, numero: p.numero, valor: p.valor, vencimento: p.venc, status: 'pendente', entrada: p.entrada })));
+      if (e2) { fail(e2); return false; }
+      S.selAcordo = data.id; S.aco.st = 'all';
+      await refresh(`Acordo ofertado para ${v.cliente.nome}.`);
+    } }],
+  });
+  const form = $('form', d);
+  const atualiza = () => {
+    const sel = $('[name=cliente_id]', form).value;
+    if (form.dataset.cli !== sel) {
+      form.dataset.cli = sel;
+      const vs = sel ? vencidasDe(sel).sort((a, b) => a.vencimento.localeCompare(b.vencimento)) : [];
+      $('#acVenc', d).innerHTML = vs.length ? vs.map(p => `<label class="field check ac-chk"><input type="checkbox" name="parc" value="${p.id}" checked><span class="mono">${competencia(compDe(p) + '-01')}</span><span class="mono">${fmtDate(p.vencimento)}</span><span class="fin-money">${brl(p.valor)}</span></label>`).join('') : '<p class="fin-sub">Escolha o cliente.</p>';
+    }
+    const v = calcOferta(d);
+    $('#acPrev', d).innerHTML = `<span class="is-mono">PRÉVIA DA PROPOSTA</span>
+      <div class="prev-l"><span>Dívida selecionada</span><b>${brl(v.divida)}</b></div>
+      <div class="prev-l"><span>Desconto (${fmtPct(v.desc)})</span><b>−${brl(v.divida - v.negociado)}</b></div>
+      <div class="prev-l tot"><span>Valor negociado</span><b>${brl(v.negociado)}</b></div>
+      <span class="is-mono" style="margin-top:14px;display:block">CRONOGRAMA</span>
+      ${v.crono.length ? v.crono.map(p => `<div class="prev-l"><span>${p.entrada ? 'Entrada' : `Parcela ${p.numero}/${v.n}`} · ${fmtDate(p.venc)}</span><b>${brl(p.valor)}</b></div>`).join('') : '<p class="fin-sub">Selecione as parcelas vencidas.</p>'}`;
+  };
+  form.addEventListener('input', atualiza); form.addEventListener('change', atualiza); atualiza();
+}
+function calcOferta(d) {
+  const f = $('form', d), cid = $('[name=cliente_id]', f).value, cliente = S.clientes.find(c => c.id === cid);
+  const ids = $$('[name=parc]:checked', f).map(x => x.value), sel = S.parcelas.filter(p => ids.includes(p.id));
+  const divida = +sel.reduce((s, p) => s + num(p.valor), 0).toFixed(2);
+  const desc = Math.min(DESCONTO_MAX, Math.max(0, parseMoney($('[name=desconto]', f).value)));
+  const negociado = +(divida * (1 - desc / 100)).toFixed(2);
+  const entrada = Math.max(0, parseMoney($('[name=entrada]', f).value)), n = parseInt($('[name=n]', f).value) || 3;
+  const venc = $('[name=venc]', f).value, validade = $('[name=validade]', f).value;
+  const resto = Math.max(0, negociado - entrada), base = Math.floor((resto / n) * 100) / 100;
+  const crono = negociado > 0 && venc ? [
+    ...(entrada > 0 ? [{ entrada: true, numero: 0, valor: entrada, venc: hojeMais(2) }] : []),
+    ...Array.from({ length: n }, (_, i) => ({ entrada: false, numero: i + 1, valor: i === n - 1 ? +(resto - base * (n - 1)).toFixed(2) : base, venc: addMonths(venc, i) })),
+  ] : [];
+  const erros = [];
+  if (!cliente) erros.push('Escolha o cliente inadimplente.');
+  else if (!sel.length) erros.push('Selecione ao menos uma parcela vencida.');
+  const descIn = parseMoney($('[name=desconto]', f).value);
+  if (descIn < 0 || descIn > DESCONTO_MAX) erros.push(`O desconto vai de 0 a ${DESCONTO_MAX}%.`);
+  if (entrada < 0 || (negociado > 0 && entrada >= negociado)) erros.push('A entrada precisa ser menor que o valor negociado.');
+  if (!venc) erros.push('Informe o 1º vencimento.'); else if (venc < today()) erros.push('O 1º vencimento não pode ser anterior a hoje.');
+  if (!validade) erros.push('Informe a validade da proposta.'); else if (validade < today()) erros.push('A validade não pode ser anterior a hoje.');
+  return { cliente, sel, divida, desc, negociado, entrada, n, venc, validade, crono, erros };
+}
+$('#acoNew').onclick = () => ofertarAcordo();
 
 /* ====================== CANCELAMENTOS ====================== */
-['#canSearch', '#canTipo', '#canPag'].forEach(s => $(s).addEventListener('input', () => renderCancelamentos()));
-function renderCancelamentos() {
-  const q = norm($('#canSearch').value), tp = $('#canTipo').value, pg = $('#canPag').value;
-  const list = S.cancelamentos.filter(x => { const c = cliById(x.cliente_id); return (!tp || x.tipo === tp) && (!pg || x.pagamento === pg) && (!q || [c.nome, c.cnpj].some(v => norm(v).includes(q))); });
-  $('#canBody').innerHTML = list.length ? list.map(x => {
-    const c = cliById(x.cliente_id);
-    return `<tr class="clickable" data-xid="${x.id}"><td>${esc(c.nome)}</td><td>${esc(c.cnpj || '—')}</td><td>${brl(x.valor_parcela)}</td><td>${x.tempo_contrato_meses} ${x.tempo_contrato_meses === 1 ? 'mês' : 'meses'}</td><td><button class="action">${L.canTipo[x.tipo]}</button></td><td><button class="action">${x.tem_multa ? 'Sim' : 'Não'}</button></td><td>${brl(x.valor_multa)}</td><td>${badge(...L.canStatus[x.status])}</td><td>${badge(...L.canPag[x.pagamento])}</td><td><button class="action" title="Editar">${ico('editar')}</button></td></tr>`;
-  }).join('') : `<tr><td colspan="10" class="empty">Nenhum cancelamento registrado.</td></tr>`;
+const TIPO_CAN = { cancelamento: { l: 'Cancelamento', c: '#FF6B7A' }, nao_iniciado: { l: 'Não iniciado', c: '#A28BFF' } };
+const ST_CAN = { nao_iniciado: { l: 'Não iniciado', c: '#6F9FFF' }, em_andamento: { l: 'Em andamento', c: '#F5C451' }, cancelado: { l: 'Cancelado', c: '#4ADEDE' } };
+const PAG_CAN = { em_aberto: { l: 'Em aberto', c: '#8FA6D6' }, pago: { l: 'Pago', c: '#4ADEDE' }, nao_pago: { l: 'Não pago', c: '#FF6B7A' } };
+S.can = { tipo: 'all', pag: 'all', q: '', sort: 'data', dir: -1 };
+
+// Memória de cálculo: fidelidade = prazo do contrato; "Não iniciado" não tem multa
+function calcCancel({ cliente, tipo, meses, mensalidade, vencidas, mesPaga }) {
+  const prazo = cliente?.prazo_meses || 12;
+  const restantes = Math.max(0, prazo - (meses || 0));
+  const saldo = restantes * mensalidade, multa20 = +(saldo * 0.2).toFixed(2);
+  const vVenc = (vencidas || 0) * mensalidade, vMes = mesPaga ? 0 : mensalidade;
+  const temMulta = tipo === 'cancelamento' && restantes > 0;
+  return { prazo, restantes, saldo, multa20, vVenc, vMes, temMulta, total: temMulta ? +(multa20 + vVenc + vMes).toFixed(2) : null, pendencias: +(vVenc + vMes).toFixed(2), motivoSem: tipo !== 'cancelamento' ? 'Solicitação "Não iniciado"' : 'Contrato fora do período de fidelidade' };
 }
-$('#canBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-xid]'); if (tr) cancelForm(S.cancelamentos.find(x => x.id === tr.dataset.xid)); });
+const calcDe = k => calcCancel({ cliente: cliById(k.cliente_id), tipo: k.tipo, meses: k.tempo_contrato_meses, mensalidade: num(k.valor_parcela), vencidas: k.parcelas_vencidas, mesPaga: k.parcela_mes_paga });
+
+function canLista() {
+  const f = S.can, q = norm(f.q), qd = q.replace(/\D/g, '');
+  const busca = S.cancelamentos.filter(k => { const c = cliById(k.cliente_id); return !q || norm(c.nome).includes(q) || (qd.length >= 3 && String(c.cnpj || '').replace(/\D/g, '').includes(qd)); });
+  const porTipo = busca.filter(k => f.pag === 'all' || k.pagamento === f.pag);
+  const porPag = busca.filter(k => f.tipo === 'all' || k.tipo === f.tipo);
+  const l = busca.filter(k => (f.tipo === 'all' || k.tipo === f.tipo) && (f.pag === 'all' || k.pagamento === f.pag));
+  const nome = k => cliById(k.cliente_id).nome;
+  l.sort((a, b) => {
+    switch (f.sort) {
+      case 'cliente': return cmpTxt(nome(a), nome(b)) * f.dir;
+      case 'valor': return (num(a.valor_parcela) - num(b.valor_parcela)) * f.dir;
+      case 'tempo': return (a.tempo_contrato_meses - b.tempo_contrato_meses) * f.dir;
+      case 'tipo': return cmpTxt(TIPO_CAN[a.tipo].l, TIPO_CAN[b.tipo].l) * f.dir;
+      case 'multa': return ((calcDe(a).total ?? -1) - (calcDe(b).total ?? -1)) * f.dir;
+      case 'temmulta': return ((calcDe(a).temMulta ? 1 : 0) - (calcDe(b).temMulta ? 1 : 0)) * f.dir;
+      case 'status': return cmpTxt(ST_CAN[a.status].l, ST_CAN[b.status].l) * f.dir;
+      case 'pagamento': return cmpTxt(PAG_CAN[a.pagamento].l, PAG_CAN[b.pagamento].l) * f.dir;
+      default: return (a.data_solicitacao || a.created_at).localeCompare(b.data_solicitacao || b.created_at) * f.dir || b.created_at.localeCompare(a.created_at);
+    }
+  });
+  return { porTipo, porPag, l };
+}
+const CAN_COLS = [{ k: 'cliente', l: 'Nome do cliente', cls: 'c-cli' }, { k: 'valor', l: 'Valor da parcela', cls: 'r' }, { k: 'tempo', l: 'Tempo de contrato' }, { k: 'tipo', l: 'Tipo de solicitação' }, { k: 'temmulta', l: 'Tem multa' }, { k: 'multa', l: 'Valor multa', cls: 'r' }, { k: 'status', l: 'Status' }, { k: 'pagamento', l: 'Pagamento' }];
+function renderCancelamentos() {
+  const { porTipo, porPag, l } = canLista();
+  $('#canTipoSeg').innerHTML = segHTML([{ k: 'all', l: 'TODOS', n: porTipo.length }].concat(Object.entries(TIPO_CAN).map(([k, t]) => ({ k, l: t.l.toUpperCase(), cor: t.c, n: porTipo.filter(x => x.tipo === k).length }))), S.can.tipo, 'data-ctipo');
+  $('#canPagSeg').innerHTML = segHTML([{ k: 'all', l: 'TODOS PAGAMENTOS', n: porPag.length }].concat(Object.entries(PAG_CAN).map(([k, t]) => ({ k, l: t.l.toUpperCase(), cor: t.c, n: porPag.filter(x => x.pagamento === k).length }))), S.can.pag, 'data-cpag');
+  $('#canCount').textContent = `${l.length} SOLICITAÇ${l.length === 1 ? 'ÃO' : 'ÕES'} · MULTAS ${brl(l.reduce((s, k) => s + (calcDe(k).total || 0), 0))}`;
+  cabecalho(CAN_COLS, S.can, '#canHead', '#canSortBar');
+  $('#canBody').innerHTML = l.length ? l.map(k => {
+    const c = cliById(k.cliente_id), m = calcDe(k);
+    return `<tr data-kid="${k.id}" tabindex="0" aria-label="Solicitação de ${esc(c.nome)}">
+      <td class="c-cli">${cliNome(c)}</td><td data-l="VALOR DA PARCELA" class="r">${brlR(k.valor_parcela)}</td><td data-l="TEMPO DE CONTRATO" class="mono">${k.tempo_contrato_meses}/${m.prazo} meses</td>
+      <td data-l="TIPO">${chip(TIPO_CAN[k.tipo].l, TIPO_CAN[k.tipo].c)}</td><td data-l="TEM MULTA">${m.temMulta ? chip('Sim', '#F5C451') : chip('Não', '#8FA6D6')}</td>
+      <td data-l="VALOR MULTA" class="r">${m.temMulta ? brlR(m.total) : '<span class="fin-sub">—</span>'}</td><td data-l="STATUS">${chip(ST_CAN[k.status].l, ST_CAN[k.status].c)}</td><td data-l="PAGAMENTO">${chip(PAG_CAN[k.pagamento].l, PAG_CAN[k.pagamento].c)}</td></tr>`;
+  }).join('') : '<tr><td colspan="8" class="empty">Nenhuma solicitação com esses filtros.</td></tr>';
+}
+function linhasMemoria(m, mensalidade, vencidas) {
+  const L = [];
+  if (m.temMulta) {
+    L.push(['Saldo restante do contrato', `${m.restantes} ${m.restantes === 1 ? 'mês' : 'meses'} × ${brl(mensalidade)}`, m.saldo, 'info']);
+    L.push(['Multa contratual', '20% do saldo restante', m.multa20]);
+  } else L.push([m.motivoSem, 'Sem multa', null, 'info']);
+  L.push(['Parcelas vencidas', `${vencidas || 0} × ${brl(mensalidade)}`, m.vVenc]);
+  L.push(['Parcela do mês', m.vMes ? 'Não paga' : 'Paga', m.vMes]);
+  L.push(m.temMulta ? ['Total da multa', '', m.total, 'tot'] : ['Pendências a receber', '', m.pendencias, 'tot']);
+  return L;
+}
+const memoriaHTML = L => `<div class="mem">${L.map(([t, d, v, cls]) => `<div class="mem-l ${cls || ''}"><div><b>${esc(t)}</b>${d ? `<span>${esc(d)}</span>` : ''}</div><span class="fin-money">${v == null ? '—' : brl(v)}</span></div>`).join('')}</div>`;
+function memoriaTexto(k) {
+  const c = cliById(k.cliente_id), m = calcDe(k);
+  return [`Memória de cálculo · ${c.nome} (${fmtCnpj(c.cnpj)})`, `Solicitação: ${fmtDate(k.data_solicitacao)} · ${TIPO_CAN[k.tipo].l}`, `Tempo de contrato: ${k.tempo_contrato_meses}/${m.prazo} meses`,
+    ...linhasMemoria(m, num(k.valor_parcela), k.parcelas_vencidas).map(([t, d, v]) => `${t}${d ? ` (${d})` : ''}: ${v == null ? '—' : brl(v)}`)].join('\n');
+}
+function memoriaCancel(k, origem) {
+  const c = cliById(k.cliente_id), m = calcDe(k), valor = m.temMulta ? m.total : m.pendencias;
+  janela({
+    rotulo: `SOLICITAÇÃO · ${fmtDate(k.data_solicitacao)}`, titulo: c.nome, origem,
+    selos: chip(TIPO_CAN[k.tipo].l, TIPO_CAN[k.tipo].c) + chip(ST_CAN[k.status].l, ST_CAN[k.status].c) + chip('Pagamento: ' + PAG_CAN[k.pagamento].l, PAG_CAN[k.pagamento].c),
+    corpo: `<div class="cl-grid g-3">${campo('CNPJ', `<span class="mono">${esc(fmtCnpj(c.cnpj))}</span>`)}${campo('VALOR DA PARCELA', brl(k.valor_parcela))}${campo('TEMPO DE CONTRATO', `${k.tempo_contrato_meses}/${m.prazo} meses`)}${campo('MESES RESTANTES', String(m.restantes))}${campo('PARCELAS VENCIDAS', String(k.parcelas_vencidas))}${campo('PARCELA DO MÊS', k.parcela_mes_paga ? 'Paga' : 'Não paga')}</div>
+      <h3 class="cl-bloco is-mono">MEMÓRIA DE CÁLCULO</h3>${memoriaHTML(linhasMemoria(m, num(k.valor_parcela), k.parcelas_vencidas))}`,
+    acoes: [
+      { label: 'Excluir', cls: 'fin-del', esquerda: true, onClick: () => confirmDel('Remover esta solicitação de cancelamento?') ? run(sb.from('cancelamentos').delete().eq('id', k.id), 'Solicitação removida.') : false },
+      { label: 'Editar', onClick: d => { d.close(); setTimeout(() => formCancel(k), 0); } },
+      { label: 'Copiar memória de cálculo', onClick: async () => { await copiarComAviso(memoriaTexto(k), 'Memória de cálculo copiada.'); return false; } },
+      ...(k.pagamento !== 'pago' && valor > 0 ? [{ label: 'Registrar pagamento', cls: 'primary', onClick: async () => {
+        const { error } = await sb.from('cancelamentos').update({ pagamento: 'pago', status: 'cancelado' }).eq('id', k.id);
+        if (error) { fail(error); return false; }
+        if (!['cancelado', 'churn_financeiro'].includes(c.status)) await sb.from('clientes').update({ status: 'cancelado' }).eq('id', c.id);
+        await refresh(`Pagamento registrado para ${c.nome}.`);
+      } }] : []),
+    ],
+  });
+}
+const canTela = $('[data-name="Cancelamentos"]');
+canTela.addEventListener('click', e => {
+  const t = e.target;
+  const ti = t.closest('[data-ctipo]'); if (ti) { S.can.tipo = ti.dataset.ctipo; return renderCancelamentos(); }
+  const pg = t.closest('[data-cpag]'); if (pg) { S.can.pag = pg.dataset.cpag; return renderCancelamentos(); }
+  const so = t.closest('[data-sort]'); if (so) { alternaSort(S.can, so.dataset.sort); renderCancelamentos(); $(`#canHead [data-sort="${so.dataset.sort}"]`)?.focus(); return; }
+  const tr = t.closest('tr[data-kid]'); if (tr) memoriaCancel(S.cancelamentos.find(k => k.id === tr.dataset.kid), tr);
+});
+canTela.addEventListener('keydown', e => { const tr = e.target.closest('tr[data-kid]'); if (tr && e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); memoriaCancel(S.cancelamentos.find(k => k.id === tr.dataset.kid), tr); } });
+$('#canSearch').addEventListener('input', e => { S.can.q = e.target.value; renderCancelamentos(); });
+
 function mesesContrato(c) {
   if (!c?.inicio_contrato) return 0;
-  const [y, m] = c.inicio_contrato.split('-').map(Number); const n = new Date();
-  return Math.max(0, (n.getFullYear() - y) * 12 + (n.getMonth() + 1 - m));
+  const [y, m, d] = c.inicio_contrato.split('-').map(Number), n = new Date();
+  let meses = (n.getFullYear() - y) * 12 + (n.getMonth() + 1 - m); if (n.getDate() < d) meses--;
+  return Math.max(0, meses);
 }
-function calcMulta(clienteId) {
-  const ps = S.parcelas.filter(p => p.cliente_id === clienteId && p.status !== 'pago');
-  const ym = thisMonth();
-  const vencidas = ps.filter(p => effStatus(p) === 'vencido').reduce((s, p) => s + num(p.valor), 0);
-  const doMes = ps.filter(p => effStatus(p) !== 'vencido' && p.vencimento.startsWith(ym)).reduce((s, p) => s + num(p.valor), 0);
-  const saldo = ps.filter(p => p.vencimento > monthEnd(ym)).reduce((s, p) => s + num(p.valor), 0);
-  return { saldo, vencidas, doMes, total: +(saldo * 0.2 + vencidas + doMes).toFixed(2) };
-}
-function cancelForm(x) {
-  const isNew = !x; x ||= { tipo: 'cancelamento', status: 'em_andamento', pagamento: 'em_aberto', tem_multa: true };
-  const bg = modal({
-    title: isNew ? 'Adicionar cliente aos cancelamentos' : 'Cancelamento · ' + cliById(x.cliente_id).nome, wide: true,
-    body: `<form class="formgrid">
-      <label class="field full">CLIENTE *<select name="cliente_id" required ${isNew ? '' : 'disabled'}>${clienteOptions(x.cliente_id || S.selCliente)}</select></label>
-      <label class="field">VALOR DA PARCELA (R$)<input name="valor_parcela" type="number" step="0.01" min="0" value="${esc(x.valor_parcela ?? '')}"></label>
-      <label class="field">TEMPO DE CONTRATO (MESES)<input name="tempo_contrato_meses" type="number" min="0" value="${esc(x.tempo_contrato_meses ?? '')}"></label>
-      <label class="field">TIPO DE SOLICITAÇÃO<select name="tipo">${opts(L.canTipo, x.tipo)}</select></label>
-      <label class="field">STATUS<select name="status">${opts(L.canStatus, x.status)}</select></label>
-      <label class="field">PAGAMENTO<select name="pagamento">${opts(L.canPag, x.pagamento)}</select></label>
-      <label class="field check"><input type="checkbox" name="tem_multa" ${x.tem_multa ? 'checked' : ''}> Tem multa</label>
-      <label class="field">VALOR DA MULTA (R$)<input name="valor_multa" type="number" step="0.01" min="0" value="${esc(x.valor_multa ?? '')}"></label>
-      <div class="field" style="align-content:end"><button type="button" id="calcMulta">${ico('financeiro')} Calcular multa</button></div>
-      <label class="field full">OBSERVAÇÃO<textarea name="observacao">${esc(x.observacao || '')}</textarea></label>
-      <label class="field check full"><input type="checkbox" name="marcar_cliente" checked> Quando o status for "Cancelado", marcar o cliente como cancelado</label>
-    </form><p class="hint" id="multaHint">Multa: 20% do saldo das parcelas futuras + parcelas vencidas + parcela do mês não paga.</p>`,
-    actions: [
-      ...(!isNew ? [{ label: 'Excluir', danger: true, left: true, onClick: () => confirmDel('Remover este registro de cancelamento?') ? run(sb.from('cancelamentos').delete().eq('id', x.id), 'Registro removido') : false }] : []),
-      { label: 'Cancelar' }, {
-        label: isNew ? 'Adicionar' : 'Salvar', primary: true, onClick: async root => {
-          if (!required(root)) return false;
-          const f = formData(root); const cid = isNew ? f.cliente_id : x.cliente_id;
-          const row = { valor_parcela: parseMoney(f.valor_parcela), tempo_contrato_meses: parseInt(f.tempo_contrato_meses) || 0, tipo: f.tipo, status: f.status, pagamento: f.pagamento, tem_multa: !!f.tem_multa, valor_multa: f.tem_multa ? parseMoney(f.valor_multa) : 0, observacao: f.observacao.trim() || null };
-          if (isNew) row.cliente_id = cid;
-          const { error } = isNew ? await sb.from('cancelamentos').insert(row) : await sb.from('cancelamentos').update(row).eq('id', x.id);
-          if (error) { fail(error); return false; }
-          if (f.status === 'cancelado' && f.marcar_cliente && cliById(cid).status !== 'cancelado') await sb.from('clientes').update({ status: 'cancelado' }).eq('id', cid);
-          await refresh(isNew ? 'Cliente adicionado aos cancelamentos' : 'Cancelamento atualizado');
-        }
-      }]
+function formCancel(k) {
+  const novo = !k;
+  const naLista = new Set(S.cancelamentos.map(x => x.cliente_id));
+  const opcoes = novo ? S.clientes.filter(c => !naLista.has(c.id)).sort((a, b) => cmpTxt(a.nome, b.nome)) : [cliById(k.cliente_id)];
+  const d = janela({
+    rotulo: 'CANCELAMENTOS', titulo: novo ? 'Adicionar cliente' : 'Editar solicitação', largo: true, origem: novo ? $('#canNew') : null,
+    corpo: `<div class="md-split"><form class="md-form g2" onsubmit="return false">
+      <label class="field full">CLIENTE *<select name="cliente_id" ${novo ? '' : 'disabled'}><option value="">${opcoes.length ? 'Selecione…' : 'Todos os clientes já estão na lista'}</option>${opcoes.map(c => `<option value="${c.id}" ${!novo ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
+      <label class="field">TIPO DE SOLICITAÇÃO *<select name="tipo">${Object.entries(TIPO_CAN).map(([v, t]) => `<option value="${v}" ${(k?.tipo || 'cancelamento') === v ? 'selected' : ''}>${t.l}</option>`).join('')}</select></label>
+      <label class="field">DATA DA SOLICITAÇÃO *<input name="data" type="date" value="${k?.data_solicitacao || today()}" max="${today()}"></label>
+      <label class="field">MESES DE CONTRATO CUMPRIDOS *<input name="meses" type="number" min="0" value="${k?.tempo_contrato_meses ?? ''}"></label>
+      <label class="field">PARCELAS VENCIDAS<input name="vencidas" type="number" min="0" value="${k?.parcelas_vencidas ?? ''}"></label>
+      <label class="field check full"><input type="checkbox" name="mes_aberta" ${k && !k.parcela_mes_paga ? 'checked' : ''}> Parcela do mês ainda não paga</label>
+      ${novo ? '' : `<label class="field">STATUS<select name="status">${Object.entries(ST_CAN).map(([v, t]) => `<option value="${v}" ${k.status === v ? 'selected' : ''}>${t.l}</option>`).join('')}</select></label>
+      <label class="field">PAGAMENTO<select name="pagamento">${Object.entries(PAG_CAN).map(([v, t]) => `<option value="${v}" ${k.pagamento === v ? 'selected' : ''}>${t.l}</option>`).join('')}</select></label>`}
+      <p class="md-hint full" id="cnPrazo"></p>
+      <div class="md-err full" role="alert"></div></form>
+      <aside class="md-prev" id="cnPrev" aria-live="polite"></aside></div>`,
+    acoes: [{ label: 'Cancelar' }, { label: novo ? 'Adicionar' : 'Salvar', cls: 'primary', onClick: async d => {
+      const v = leCancel(d); if (!erroForm(d, v.erros)) return false;
+      const row = { tipo: v.tipo, data_solicitacao: v.data, tempo_contrato_meses: v.meses, parcelas_vencidas: v.vencidas, parcela_mes_paga: !v.mesAberta, valor_parcela: v.mensalidade, tem_multa: v.m.temMulta, valor_multa: v.m.total || 0 };
+      if (novo) Object.assign(row, { cliente_id: v.cliente.id, status: 'nao_iniciado', pagamento: 'em_aberto' });
+      else Object.assign(row, { status: $('[name=status]', d).value, pagamento: $('[name=pagamento]', d).value });
+      return run(novo ? sb.from('cancelamentos').insert(row) : sb.from('cancelamentos').update(row).eq('id', k.id), novo ? `${v.cliente.nome} adicionado aos cancelamentos.` : 'Solicitação atualizada.');
+    } }],
   });
-  const sel = $('select[name="cliente_id"]', bg);
-  const fill = () => {
-    const c = S.clientes.find(k => k.id === sel.value); if (!c || !isNew) return;
-    $('input[name="valor_parcela"]', bg).value = c.valor_parcela || '';
-    $('input[name="tempo_contrato_meses"]', bg).value = mesesContrato(c);
+  const form = $('form', d), sel = $('[name=cliente_id]', form);
+  const preencheCliente = () => {
+    const c = S.clientes.find(x => x.id === sel.value); if (!c || !novo) return;
+    $('[name=meses]', form).value = Math.min(mesesContrato(c), c.prazo_meses || 12);
+    $('[name=vencidas]', form).value = vencidasDe(c.id).length;
+    $('[name=mes_aberta]', form).checked = S.parcelas.some(p => p.cliente_id === c.id && p.status !== 'pago' && p.vencimento.startsWith(thisMonth()) && effStatus(p) !== 'vencido');
   };
-  sel.onchange = fill; fill();
-  $('#calcMulta', bg).onclick = () => {
-    if (!sel.value) return toast('Selecione o cliente primeiro.', 'err');
-    const m = calcMulta(sel.value);
-    $('input[name="valor_multa"]', bg).value = m.total.toFixed(2);
-    $('input[name="tem_multa"]', bg).checked = m.total > 0;
-    $('#multaHint', bg).textContent = `20% × ${brl(m.saldo)} (saldo futuro) + ${brl(m.vencidas)} (vencidas) + ${brl(m.doMes)} (parcela do mês) = ${brl(m.total)}`;
+  const atualiza = () => {
+    const v = leCancel(d);
+    $('#cnPrazo', d).textContent = v.cliente ? `Mensalidade ${brl(v.mensalidade)} · fidelidade de ${v.m.prazo} meses (prazo do contrato).` : '';
+    $('#cnPrev', d).innerHTML = `<span class="is-mono">PRÉVIA DA MEMÓRIA DE CÁLCULO</span>${v.cliente ? memoriaHTML(linhasMemoria(v.m, v.mensalidade, v.vencidas)) : '<p class="fin-sub">Escolha o cliente.</p>'}`;
   };
+  sel.addEventListener('change', () => { preencheCliente(); atualiza(); });
+  form.addEventListener('input', atualiza); form.addEventListener('change', atualiza); atualiza();
 }
-$('#canNew').onclick = () => cancelForm();
-
+function leCancel(d) {
+  const f = $('form', d), cid = $('[name=cliente_id]', f).value, cliente = S.clientes.find(c => c.id === cid);
+  const tipo = $('[name=tipo]', f).value, data = $('[name=data]', f).value;
+  const mesesTxt = $('[name=meses]', f).value, meses = parseInt(mesesTxt), vencidas = Math.max(0, parseInt($('[name=vencidas]', f).value) || 0), mesAberta = $('[name=mes_aberta]', f).checked;
+  const mensalidade = num(cliente?.valor_parcela), prazo = cliente?.prazo_meses || 12;
+  const m = calcCancel({ cliente, tipo, meses: meses || 0, mensalidade, vencidas, mesPaga: !mesAberta });
+  const erros = [];
+  if (!cliente) erros.push('Escolha o cliente.');
+  if (!data) erros.push('Informe a data da solicitação.');
+  if (mesesTxt === '' || isNaN(meses) || meses < 0 || meses > prazo) erros.push(`Meses cumpridos vai de 0 a ${prazo}.`);
+  return { cliente, tipo, data, meses: meses || 0, vencidas, mesAberta, mensalidade, m, erros };
+}
+$('#canNew').onclick = () => formCancel();
 
 /* ====================== DASHBOARD: troca de painel, relatório e atalhos ====================== */
 S.dashView = (() => { try { return localStorage.getItem('cis-dash-view') === 'tentativas' ? 'tentativas' : 'financeiro'; } catch (e) { return 'financeiro'; } })();
