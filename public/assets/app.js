@@ -302,7 +302,7 @@ function renderDashboard() {
   const d = calcCarteira();
   const vazio = d.boletos === 0;
   const val = v => (vazio ? '—' : brl0(v));
-  const varChip = d.varCarteira == null ? ['nt', 'SEM BASE'] : d.varCarteira >= 0 ? ['up', `▲ ${pctBR(d.varCarteira)}`] : ['dn', `▼ ${pctBR(Math.abs(d.varCarteira))}`];
+  const varChip = d.varCarteira == null ? ['nt', 'SEM BASE'] : Math.abs(d.varCarteira) < 0.05 ? ['nt', '= 0,0%'] : d.varCarteira > 0 ? ['up', `▲ ${pctBR(d.varCarteira)}`] : ['dn', `▼ ${pctBR(Math.abs(d.varCarteira))}`];
   const kpis = [
     { code: 'KPI/01', l: 'Carteira mensal ativa', v: brl0(d.carteira), cor: '#6F9FFF', s: d.spark.carteira, chip: varChip, f: `${d.ativos.length} contratos ativos`, tip: 'Variação em relação ao mês anterior' },
     { code: 'KPI/02', l: 'Previsão de recebimento', v: val(d.previsto), cor: '#A28BFF', s: d.spark.previsto, chip: ['nt', `${d.boletos} BOLETO${d.boletos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : `vencimentos em ${per.label}`, go: 'previsto' },

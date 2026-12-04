@@ -295,3 +295,16 @@ h2{font-family:var(--is-disp);font-weight:600;color:#fff}
 @media(max-width:860px){.vc-tot{grid-template-columns:repeat(2,minmax(0,1fr))}.cal-ms{grid-template-columns:1fr}.cal-ms .cal-m+.cal-m{display:none}.vc-cal{right:auto;left:0;width:min(340px,92vw)}}
 @media(max-width:520px){.vc-kpis,.vc-parts{grid-template-columns:minmax(0,1fr)}.vc-donut{width:150px;height:150px}.vc-fig{height:260px}.vc-per button{padding:0 9px;font-size:11px}.vc-ticks span:last-child{display:none}}
 @media(prefers-reduced-motion:reduce){.vc-bar i{transition:none}.vc-live i,.vc-sk{animation:none}}
+
+/* correções: título com lista suspensa e legenda da saúde */
+.dash-switch{max-width:100%}
+.dash-title{display:inline-flex;max-width:100%}
+.dash-title h1{white-space:nowrap}
+.vc-leg div{font-size:13.5px;gap:8px}
+.vc-leg div>span:nth-child(2){white-space:nowrap}
+.vc-leg .p{width:36px}
+.vc-health{gap:22px}
+@media(max-width:900px){.dash-title{display:inline;text-align:left}.dash-title h1{display:inline;white-space:normal;font-size:24px}.dash-title .dash-chevron{display:inline-block;vertical-align:middle;margin-left:6px}}
+/* quando a saúde divide a linha com o recebimento, a rosca encolhe para a legenda caber */
+@media(min-width:1181px) and (max-width:1600px){.vc-donut{width:150px;height:150px}.vc-donut b{font-size:28px}.vc-health{gap:20px}}
+@media(max-width:520px){.vc .ch{flex-direction:column}.vc-leg div>span:nth-child(2){white-space:normal}}
