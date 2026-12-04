@@ -546,3 +546,11 @@ table.cl-ctbl,table.cl-ftbl{width:100%;border-collapse:collapse;font-size:14px}
 @media(max-width:420px){.cl-grid.g-emp,.cl-grid.g-3,.cl-grid.g-2{grid-template-columns:1fr}.cl-grid>.cl-f{grid-column:auto!important}}
 @media(prefers-reduced-motion:reduce){.cl-dlg[open]{animation:none}}
 .tc-tbl{position:relative}
+
+/* correções da tela de Clientes */
+.cl-tab:focus-visible{outline:0;box-shadow:inset 0 0 0 2px rgba(111,159,255,.55);border-radius:8px 8px 0 0}
+@media(max-width:760px){
+  .cl-filters .tc-search{flex:1 1 100%;max-width:none}
+  .cl-filters .cl-sel{flex:1 1 0;min-width:0}
+}
+@media(max-width:760px){.cl-filters .cl-sel{font-size:11px;padding:0 6px;letter-spacing:.02em}}

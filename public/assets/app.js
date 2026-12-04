@@ -540,6 +540,9 @@ function compara(a, b, k) {
   }
 }
 ['#cliSearch', '#cliStatus', '#cliTag'].forEach(s => $(s).addEventListener('input', () => renderClientes()));
+const mqCli = matchMedia('(max-width: 760px)');
+const ajustaPlaceholder = () => { $('#cliSearch').placeholder = mqCli.matches ? 'Nome, CNPJ ou contrato' : 'Buscar por nome, CNPJ ou contrato'; };
+mqCli.addEventListener('change', ajustaPlaceholder); ajustaPlaceholder();
 function renderClientes() {
   const q = norm($('#cliSearch').value), qd = q.replace(/\D/g, ''), st = $('#cliStatus').value, tg = $('#cliTag').value;
   $('#clCode').textContent = 'IS/CLI-' + String(S.clientes.length).padStart(4, '0');
@@ -602,7 +605,9 @@ dlg.addEventListener('close', () => {
   alvo?.focus(); fichaOrigem = null;
 });
 dlg.addEventListener('click', e => { if (e.target === dlg) fecharFicha(); }); // clique fora do card
-dlg.addEventListener('cancel', e => { if ($('.modal-bg')) e.preventDefault(); }); // Esc fecha só a janela de cima
+// Esc com uma janela aberta dentro da ficha fecha só a janela (o modal() trata o Esc dela)
+dlg.addEventListener('keydown', e => { if (e.key === 'Escape' && $('.modal-bg', dlg)) e.preventDefault(); }, true);
+dlg.addEventListener('cancel', e => { if ($('.modal-bg', dlg)) e.preventDefault(); });
 
 const competencia = d => { const [y, m] = d.split('-'); return `${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][+m - 1]}/${y.slice(2)}`; };
 function faturasDe(c) {
@@ -689,13 +694,14 @@ function fichaPagamentos(c) {
   const venc = fat.filter(f => f.sit === 'atrasado' || f.atrasada);
   const emAberto = venc.reduce((s, f) => s + f.valor, 0);
   const doAno = fat.filter(f => f.tipo === 'parcela' && f.venc.startsWith(ano));
-  const pagosAno = fat.filter(f => f.pago && f.pago.startsWith(ano));
+  const pagosAno = doAno.filter(f => f.pago);
+  const acordoPagoAno = fat.filter(f => f.tipo === 'acordo' && f.pago && f.pago.startsWith(ano));
   const pagas = fat.filter(f => f.pago);
   const atraso = pagas.length ? pagas.reduce((s, f) => s + Math.max(0, diasEntre(f.venc, f.pago)), 0) / pagas.length : null;
   const prox = fat.filter(f => !f.pago && f.venc >= hj).sort((a, b) => a.venc.localeCompare(b.venc))[0];
   const cards = [
     ['EM ABERTO', brl(emAberto), `${venc.length} fatura${venc.length === 1 ? '' : 's'} vencida${venc.length === 1 ? '' : 's'}`, emAberto ? 'bad' : ''],
-    [`PAGO EM ${ano}`, brl(pagosAno.reduce((s, f) => s + f.valor, 0)), `${pagosAno.length} de ${doAno.length || 12} faturas`, ''],
+    [`PAGO EM ${ano}`, brl(pagosAno.concat(acordoPagoAno).reduce((s, f) => s + f.valor, 0)), `${pagosAno.length} de ${doAno.length} faturas${acordoPagoAno.length ? ` + ${acordoPagoAno.length} de acordo` : ''}`, ''],
     ['ATRASO MÉDIO', atraso == null ? '—' : `${Math.round(atraso)} dia${Math.round(atraso) === 1 ? '' : 's'}`, 'nas faturas pagas', ''],
     ['PRÓXIMO VENCIMENTO', prox ? fmtDate(prox.venc).slice(0, 5) : '—', prox ? brl(prox.valor) : 'sem faturas futuras', ''],
   ];
@@ -709,7 +715,7 @@ function fichaPagamentos(c) {
     <div class="cl-pcards">${cards.map(([t, v, s, cls]) => `<div class="cl-pc ${cls}"><small class="is-mono">${t}</small><b>${v}</b><span>${s}</span></div>`).join('')}</div>
     ${fat.length ? `<div class="tc-tbl"><table class="cl-ftbl"><thead><tr><th>FATURA</th><th>COMPETÊNCIA</th><th>VENCIMENTO</th><th style="text-align:right">VALOR</th><th>PAGO EM</th><th>SITUAÇÃO</th></tr></thead><tbody>${fat.map(f => {
       const [l, cor] = f.atrasada ? ['Acordo atrasado', '#FF6B7A'] : SIT[f.sit];
-      return `<tr><td class="mono">${esc(f.codigo)}</td><td>${competencia(f.venc)}</td><td class="mono">${fmtDate(f.venc)}</td><td class="mono r">${brl(f.valor)}</td><td class="mono">${f.pago ? fmtDate(f.pago) : '—'}</td><td>${selo(l, cor)}</td></tr>`;
+      return `<tr><td class="mono">${esc(f.codigo)}</td><td class="mono">${competencia(f.venc)}</td><td class="mono">${fmtDate(f.venc)}</td><td class="mono r">${brl(f.valor)}</td><td class="mono">${f.pago ? fmtDate(f.pago) : '—'}</td><td>${selo(l, cor)}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="empty">Nenhuma fatura cadastrada.</p>'}
     <p class="cl-nota">${nota}</p>`;
 }
