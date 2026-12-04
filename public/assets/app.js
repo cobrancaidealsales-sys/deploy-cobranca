@@ -1,4 +1,5 @@
 import { createClient } from './vendor-supabase.js';
+import { toBlob } from './vendor-imagem.js';
 import { SUPABASE_URL, SUPABASE_KEY, LOGIN_ATIVO } from './config.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -96,8 +97,9 @@ async function loadAll() {
   S.acordos.forEach(x => x.acordo_parcelas.sort((m, n) => m.numero - n.numero));
 }
 async function refresh(msg) {
-  try { await loadAll(); S.loaded = true; S.loadError = null; renderAll(); if (msg) toast(msg, 'ok'); }
-  catch (e) { fail(e); if (!S.loaded) { S.loadError = e?.message || String(e); renderDashboard(); renderTentativas(); } }
+  conexao('sync');
+  try { await loadAll(); S.loaded = true; S.loadError = null; S.sincronizado = new Date(); conexao('on'); renderAll(); if (msg) toast(msg, 'ok'); }
+  catch (e) { conexao('off', e?.message || String(e)); fail(e); if (!S.loaded) { S.loadError = e?.message || String(e); renderDashboard(); renderTentativas(); } }
 }
 async function run(promise, okMsg) {
   const { error } = await promise;
@@ -247,10 +249,10 @@ function calcCarteira() {
   const stats12 = meses.map(monthStats);
   // Saúde: clientes não cancelados pela situação do título mais atrasado, hoje
   const faixas = [
-    { k: 'em_dia', l: 'Em dia', c: '#4ADEDE', n: 0 },
-    { k: 'ate30', l: 'Atraso até 30 dias', c: '#F5C451', n: 0 },
-    { k: 'ate90', l: 'Atraso de 31 a 90 dias', c: '#FF9A5C', n: 0 },
-    { k: 'mais90', l: 'Inadimplentes (+90 dias)', c: '#FF6B7A', n: 0 },
+    { k: 'em_dia', l: 'Em dia', c: 'var(--is-cy)', n: 0 },
+    { k: 'ate30', l: 'Atraso até 30 dias', c: 'var(--is-warn)', n: 0 },
+    { k: 'ate90', l: 'Atraso de 31 a 90 dias', c: 'var(--is-org)', n: 0 },
+    { k: 'mais90', l: 'Inadimplentes (+90 dias)', c: 'var(--is-bad)', n: 0 },
   ];
   for (const c of S.clientes.filter(c => c.status !== 'cancelado' && c.status !== 'churn_financeiro')) {
     const atrasadas = S.parcelas.filter(p => p.cliente_id === c.id && effStatus(p) === 'vencido');
@@ -282,13 +284,12 @@ function sparkSVG(arr, cor, id) {
   const n = arr.length, mn = Math.min(...arr), mx = Math.max(...arr);
   const pts = arr.map((v, i) => [(i / (n - 1)) * 200, 34 - ((v - mn) / (mx - mn || 1)) * 28]);
   const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-  return `<svg class="vc-sp" viewBox="0 0 200 38" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${cor}" stop-opacity=".35"/><stop offset="1" stop-color="${cor}" stop-opacity="0"/></linearGradient></defs><path d="${d} L200 38 L0 38Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="${cor}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg class="vc-sp" viewBox="0 0 200 38" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-opacity=".35" style="stop-color:${cor}"/><stop offset="1" stop-opacity="0" style="stop-color:${cor}"/></linearGradient></defs><path d="${d} L200 38 L0 38Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke-width="1.6" vector-effect="non-scaling-stroke" style="stroke:${cor}"/></svg>`;
 }
 
 function renderDashboard() {
   const body = $('#vcBody');
   const per = periodo();
-  $('#vcCode').textContent = `IS/FIN-${per.ym.slice(5, 7)}${per.ym.slice(2, 4)}`;
   $$('.vc-per [data-per]').forEach(b => b.classList.toggle('on', b.dataset.per === S.periodo.tipo));
   $('#perCustom').textContent = S.periodo.tipo === 'custom' ? per.curto.toUpperCase() : 'PERSONALIZADO';
 
@@ -310,25 +311,25 @@ function renderDashboard() {
   const val = v => (vazio ? '—' : brl0(v));
   const varChip = d.varCarteira == null ? ['nt', 'SEM BASE'] : Math.abs(d.varCarteira) < 0.05 ? ['nt', '= 0,0%'] : d.varCarteira > 0 ? ['up', `▲ ${pctBR(d.varCarteira)}`] : ['dn', `▼ ${pctBR(Math.abs(d.varCarteira))}`];
   const kpis = [
-    { code: 'KPI/01', l: 'Carteira mensal ativa', v: brl0(d.carteira), cor: '#6F9FFF', s: d.spark.carteira, chip: varChip, f: `${d.ativos.length} contratos ativos`, tip: 'Variação em relação ao mês anterior' },
-    { code: 'KPI/02', l: 'Previsão de recebimento', v: val(d.previsto), cor: '#A28BFF', s: d.spark.previsto, chip: ['nt', `${d.boletos} BOLETO${d.boletos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : `vencimentos em ${per.label}`, go: 'previsto' },
-    { code: 'KPI/03', l: 'Total recebido', v: val(d.recebido), cor: '#4ADEDE', s: d.spark.recebido, chip: ['up', vazio ? '—' : pctBR(d.previsto ? (d.recebido / d.previsto) * 100 : 0)], f: vazio ? 'Sem cobranças neste período' : 'da previsão do período', go: 'pago' },
-    { code: 'KPI/04', l: 'Vencido', v: val(d.vencido), cor: '#FF6B7A', s: d.spark.vencido, chip: ['dn', `${d.clientesVencidos} CLIENTE${d.clientesVencidos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : d.novosVencidos ? `+${brl0(d.novosVencidos)} desde ontem` : 'nenhum novo vencido desde ontem', go: 'vencido' },
+    { code: 'KPI/01', l: 'Carteira mensal ativa', v: brl0(d.carteira), cor: 'var(--is-acc)', s: d.spark.carteira, chip: varChip, f: `${d.ativos.length} contratos ativos`, tip: 'Variação em relação ao mês anterior' },
+    { code: 'KPI/02', l: 'Previsão de recebimento', v: val(d.previsto), cor: 'var(--is-violet)', s: d.spark.previsto, chip: ['nt', `${d.boletos} BOLETO${d.boletos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : `vencimentos em ${per.label}`, go: 'previsto' },
+    { code: 'KPI/03', l: 'Total recebido', v: val(d.recebido), cor: 'var(--is-cy)', s: d.spark.recebido, chip: ['up', vazio ? '—' : pctBR(d.previsto ? (d.recebido / d.previsto) * 100 : 0)], f: vazio ? 'Sem cobranças neste período' : 'da previsão do período', go: 'pago' },
+    { code: 'KPI/04', l: 'Vencido', v: val(d.vencido), cor: 'var(--is-bad)', s: d.spark.vencido, chip: ['dn', `${d.clientesVencidos} CLIENTE${d.clientesVencidos === 1 ? '' : 'S'}`], f: vazio ? 'Sem cobranças neste período' : d.novosVencidos ? `+${brl0(d.novosVencidos)} desde ontem` : 'nenhum novo vencido desde ontem', go: 'vencido' },
   ];
 
   // Saúde
   const C = 2 * Math.PI * 15.9; let off = 0;
-  const donut = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="#0A1229" stroke-width="4.5"/><circle cx="21" cy="21" r="19.6" fill="none" stroke="#24305A" stroke-width=".3" stroke-dasharray=".6 1.4"/>` +
-    (d.totalCli ? d.faixas.filter(f => f.n).map(f => { const len = (f.n / d.totalCli) * C; const s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${f.c}" stroke-width="4.5" stroke-dasharray="${Math.max(len - 0.7, 0)} ${C}" stroke-dashoffset="${-off}"/>`; off += len; return s; }).join('') : '');
+  const donut = `<circle cx="21" cy="21" r="15.9" fill="none" stroke-width="4.5" style="stroke:var(--is-track)"/><circle cx="21" cy="21" r="19.6" fill="none" stroke-width=".3" stroke-dasharray=".6 1.4" style="stroke:var(--is-line)"/>` +
+    (d.totalCli ? d.faixas.filter(f => f.n).map(f => { const len = (f.n / d.totalCli) * C; const s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke-width="4.5" stroke-dasharray="${Math.max(len - 0.7, 0)} ${C}" stroke-dashoffset="${-off}" style="stroke:${f.c}"/>`; off += len; return s; }).join('') : '');
   const legenda = d.faixas.map(f => `<div><i style="background:${f.c};box-shadow:0 0 8px ${f.c}"></i><span>${f.l}</span><span class="n">${f.n}</span><span class="p">${d.totalCli ? Math.round((f.n / d.totalCli) * 100) : 0}%</span></div>`).join('') +
     `<div class="tot-line"><i></i><span>Total de clientes</span><span class="n">${d.totalCli}</span><span class="p"></span></div>`;
 
   // Recebimento
   const pr = d.previsto || 1;
   const partes = [
-    { l: 'RECEBIDO', v: d.recebido, c: 'linear-gradient(90deg,#3E74E8,#6F9FFF)', dot: '#6F9FFF' },
-    { l: 'A RECEBER', v: d.aReceber, c: '#2B3A66', dot: '#4A5C94' },
-    { l: 'VENCIDO', v: d.vencido, c: '#FF6B7A', dot: '#FF6B7A' },
+    { l: 'RECEBIDO', v: d.recebido, c: 'linear-gradient(90deg,var(--is-acc2),var(--is-acc))', dot: 'var(--is-acc)' },
+    { l: 'A RECEBER', v: d.aReceber, c: 'var(--is-prev)', dot: 'var(--is-prev-dot)' },
+    { l: 'VENCIDO', v: d.vencido, c: 'var(--is-bad)', dot: 'var(--is-bad)' },
   ];
   const recPct = d.previsto ? (d.recebido / d.previsto) * 100 : 0;
 
@@ -363,7 +364,7 @@ function renderDashboard() {
   <section class="is-card" aria-labelledby="h-evo">
     <div class="ch">
       <div><span class="is-mono">MOD/04 · CONSOLIDADO ${d.ano}</span><h2 id="h-evo">Evolução financeira</h2><p>Previsto, recebido e vencido mês a mês</p></div>
-      <div class="vc-lg is-mono"><span><i style="background:#2B3A66"></i>PREVISTO</span><span><i style="background:#6F9FFF"></i>RECEBIDO</span><span><i style="background:#FF6B7A"></i>VENCIDO</span></div>
+      <div class="vc-lg is-mono"><span><i style="background:var(--is-prev)"></i>PREVISTO</span><span><i style="background:var(--is-rec)"></i>RECEBIDO</span><span><i style="background:var(--is-bad)"></i>VENCIDO</span></div>
     </div>
     <div class="vc-tot">${[['PREVISTO/ANO', brl0(tP)], ['RECEBIDO/ANO', brl0(tR)], ['VENCIDO/ANO', brl0(tV)], ['TAXA DE RECEB.', tP ? pctBR((tR / tP) * 100) : '—']].map(t => `<div><span class="is-mono">${t[0]}</span><strong>${t[1]}</strong></div>`).join('')}</div>
     <div class="vc-fig"><svg id="vcChart" role="img" aria-label="Previsto, recebido e vencido por mês em ${d.ano}"></svg><div class="vc-tip" id="vcTip"></div></div>
@@ -387,22 +388,22 @@ function drawChart() {
   const y = v => t + ih - (v / max) * ih, step = iw / 12, bw = Math.min(step * 0.3, 16);
   const curMes = d.ano === thisMonth().slice(0, 4) ? new Date().getMonth() : -1;
   const fmtK = v => v >= 1e6 ? (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + 'M' : v >= 1e3 ? (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + 'K' : String(v);
-  let g = '<defs><linearGradient id="rb" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8DB3FF"/><stop offset="1" stop-color="#3E74E8" stop-opacity=".55"/></linearGradient><linearGradient id="va" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#FF6B7A" stop-opacity=".25"/><stop offset="1" stop-color="#FF6B7A" stop-opacity="0"/></linearGradient><filter id="gl"><feGaussianBlur stdDeviation="3"/></filter></defs>';
+  let g = '<defs><linearGradient id="rb" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--is-rec-hi)"/><stop offset="1" stop-opacity=".6" style="stop-color:var(--is-rec)"/></linearGradient><linearGradient id="va" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-opacity=".25" style="stop-color:var(--is-bad)"/><stop offset="1" stop-opacity="0" style="stop-color:var(--is-bad)"/></linearGradient><filter id="gl"><feGaussianBlur stdDeviation="3"/></filter></defs>';
   for (let v = 0; v <= max + 1e-6; v += stepY) {
-    g += `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}" stroke="#1E2A4D"${v ? ' stroke-dasharray="2 4"' : ''}/>`;
-    if (!narrow) g += `<text x="${l - 10}" y="${y(v) + 4}" fill="#8FA6D6" font-size="10.5" font-family="JetBrains Mono,monospace" text-anchor="end">${v ? fmtK(v) : '0'}</text>`;
+    g += `<line x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}"${v ? ' stroke-dasharray="2 4"' : ''} style="stroke:var(--is-grid)"/>`;
+    if (!narrow) g += `<text x="${l - 10}" y="${y(v) + 4}" font-size="10.5" font-family="JetBrains Mono,monospace" text-anchor="end" style="fill:var(--is-mut)">${v ? fmtK(v) : '0'}</text>`;
   }
   MESES_CURTO.forEach((m, i) => {
     const cx = l + step * i + step / 2, part = i === curMes;
-    if (P[i]) g += `<rect x="${cx - bw - 1}" y="${y(P[i])}" width="${bw}" height="${ih + t - y(P[i])}" rx="2" fill="#2B3A66"/>`;
-    if (R[i]) g += `<rect x="${cx + 1}" y="${y(R[i])}" width="${bw}" height="${ih + t - y(R[i])}" rx="2" fill="url(#rb)"${part ? ' opacity=".5" stroke="#6F9FFF" stroke-dasharray="3 3"' : ''}/>`;
-    g += `<text x="${cx}" y="${H - 8}" fill="${part ? '#6F9FFF' : '#8FA6D6'}" font-size="10.5" font-family="JetBrains Mono,monospace" text-anchor="middle">${narrow ? m[0] : m.toUpperCase()}</text>`;
+    if (P[i]) g += `<rect x="${cx - bw - 1}" y="${y(P[i])}" width="${bw}" height="${ih + t - y(P[i])}" rx="2" style="fill:var(--is-prev)"/>`;
+    if (R[i]) g += `<rect x="${cx + 1}" y="${y(R[i])}" width="${bw}" height="${ih + t - y(R[i])}" rx="2" fill="url(#rb)"${part ? ' opacity=".5" stroke-dasharray="3 3" style="stroke:var(--is-rec)"' : ''}/>`;
+    g += `<text x="${cx}" y="${H - 8}" font-size="10.5" font-family="JetBrains Mono,monospace" text-anchor="middle" style="fill:${part ? 'var(--is-acc)' : 'var(--is-mut)'}">${narrow ? m[0] : m.toUpperCase()}</text>`;
   });
   const pts = V.map((v, i) => [l + step * i + step / 2, y(v)]), pl = pts.map(p => p.join(',')).join(' ');
   g += `<polygon points="${pts[0][0]},${t + ih} ${pl} ${pts[11][0]},${t + ih}" fill="url(#va)"/>`;
-  g += `<polyline points="${pl}" fill="none" stroke="#FF6B7A" stroke-width="3" opacity=".5" filter="url(#gl)"/><polyline points="${pl}" fill="none" stroke="#FF6B7A" stroke-width="1.8" stroke-linejoin="round"/>`;
-  g += pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#0A1022" stroke="#FF6B7A" stroke-width="1.6"/>`).join('');
-  g += `<line id="vcCur" x1="0" x2="0" y1="${t}" y2="${t + ih}" stroke="#6F9FFF" stroke-dasharray="2 3" opacity="0"/>`;
+  g += `<polyline points="${pl}" fill="none" stroke-width="3" opacity=".5" filter="url(#gl)" style="stroke:var(--is-bad)"/><polyline points="${pl}" fill="none" stroke-width="1.8" stroke-linejoin="round" style="stroke:var(--is-bad)"/>`;
+  g += pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3" stroke-width="1.6" style="fill:var(--is-pan);stroke:var(--is-bad)"/>`).join('');
+  g += `<line id="vcCur" x1="0" x2="0" y1="${t}" y2="${t + ih}" stroke-dasharray="2 3" opacity="0" style="stroke:var(--is-acc)"/>`;
   MESES_CURTO.forEach((m, i) => { g += `<rect x="${l + step * i}" y="${t}" width="${step}" height="${ih}" fill="transparent" data-i="${i}"/>`; });
   svg.innerHTML = g;
 }
@@ -490,15 +491,15 @@ const exportDashXlsx = () => {
 const JANELA_RENOVACAO_DIAS = 60;
 const vencidasDe = id => S.parcelas.filter(p => p.cliente_id === id && effStatus(p) === 'vencido');
 const STATUS_CONTRATO = {
-  ativo: { l: 'Ativo', c: '#4ADEDE', ord: 0 },
-  renovacao: { l: 'Renovação', c: '#6F9FFF', ord: 1 },
-  cancelado: { l: 'Cancelado', c: '#8FA6D6', ord: 2 },
-  churn_financeiro: { l: 'Churn financeiro', c: '#FF6B7A', ord: 3 },
+  ativo: { l: 'Ativo', c: 'var(--is-cy)', ord: 0 },
+  renovacao: { l: 'Renovação', c: 'var(--is-acc)', ord: 1 },
+  cancelado: { l: 'Cancelado', c: 'var(--is-mut)', ord: 2 },
+  churn_financeiro: { l: 'Churn financeiro', c: 'var(--is-bad)', ord: 3 },
 };
 const TAGS_ESP = {
-  ouvidoria: { l: 'Ouvidoria', c: '#A28BFF' },
-  incubadora: { l: 'Incubadora', c: '#3DDC97' },
-  juridico: { l: 'Jurídico', c: '#F5C451' },
+  ouvidoria: { l: 'Ouvidoria', c: 'var(--is-violet)' },
+  incubadora: { l: 'Incubadora', c: 'var(--is-wa)' },
+  juridico: { l: 'Jurídico', c: 'var(--is-warn)' },
 };
 const encerrado = c => c.status === 'cancelado' || c.status === 'churn_financeiro';
 const dataRenovacao = c => (encerrado(c) || !c.inicio_contrato ? null : addMonths(c.inicio_contrato, c.prazo_meses || 12));
@@ -517,7 +518,7 @@ const codigoCli = c => 'CLI-' + String(c.codigo ?? 0).padStart(4, '0');
 const liquida = c => num(c.valor_parcela) * (1 - num(c.retencao_percentual) / 100);
 function tagsCliente(c) {
   const n = vencidasDe(c.id).length;
-  const ad = n ? selo(`Inadimplente · ${n} parcela${n > 1 ? 's' : ''}`, '#FF6B7A') : selo('Adimplente', '#4ADEDE');
+  const ad = n ? selo(`Inadimplente · ${n} parcela${n > 1 ? 's' : ''}`, 'var(--is-bad)') : selo('Adimplente', 'var(--is-cy)');
   return ad + (c.tags_especiais || []).filter(t => TAGS_ESP[t]).map(t => selo(TAGS_ESP[t].l, TAGS_ESP[t].c)).join('');
 }
 
@@ -543,7 +544,6 @@ const ajustaPlaceholder = () => { $('#cliSearch').placeholder = mqCli.matches ? 
 mqCli.addEventListener('change', ajustaPlaceholder); ajustaPlaceholder();
 function renderClientes() {
   const q = norm($('#cliSearch').value), qd = q.replace(/\D/g, ''), st = $('#cliStatus').value, tg = $('#cliTag').value;
-  $('#clCode').textContent = 'IS/CLI-' + String(S.clientes.length).padStart(4, '0');
   const lista = S.clientes.filter(c => {
     if (st && statusContrato(c) !== st) return false;
     if (tg) {
@@ -614,7 +614,7 @@ function faturasDe(c) {
   const acordos = S.acordos.filter(a => a.cliente_id === c.id && a.status !== 'rejeitado').flatMap(a => a.acordo_parcelas.map(p => ({ id: p.id, tipo: 'acordo', codigo: `AC-${ct.slice(-4)}-${pad(p.numero)}`, venc: p.vencimento, valor: num(p.valor), pago: p.status === 'pago' ? (p.pago_em || p.vencimento) : null, sit: p.status === 'pago' ? 'pago' : 'acordo', atrasada: p.status !== 'pago' && p.vencimento < today() })));
   return parcelas.concat(acordos).sort((a, b) => b.venc.localeCompare(a.venc));
 }
-const SIT = { pago: ['Pago', '#4ADEDE'], aberto: ['Em aberto', '#8FA6D6'], atrasado: ['Atrasado', '#FF6B7A'], acordo: ['Parcela de acordo', '#6F9FFF'] };
+const SIT = { pago: ['Pago', 'var(--is-cy)'], aberto: ['Em aberto', 'var(--is-mut)'], atrasado: ['Atrasado', 'var(--is-bad)'], acordo: ['Parcela de acordo', 'var(--is-acc)'] };
 
 function renderFicha() {
   const c = S.clientes.find(x => x.id === S.clAberto);
@@ -634,7 +634,7 @@ function renderFicha() {
       <div class="cl-dh-txt">
         <span class="is-mono">${codigoCli(c)} · ${esc(fmtCnpj(c.cnpj))}</span>
         <h2 id="clDlgTitle">${esc(c.nome)}</h2>
-        <div class="cl-tags">${selo(sc.l, sc.c)}${tagsCliente(c)}${emAberto ? selo(`${brl0(emAberto)} EM ABERTO`, '#FF6B7A', ' style="font-weight:600"') : ''}</div>
+        <div class="cl-tags">${selo(sc.l, sc.c)}${tagsCliente(c)}${emAberto ? selo(`${brl0(emAberto)} EM ABERTO`, 'var(--is-bad)', ' style="font-weight:600"') : ''}</div>
       </div>
       <button type="button" class="vc-icon cl-x" data-fechar aria-label="Fechar">${ico('fechar')}</button>
     </header>
@@ -681,7 +681,7 @@ function fichaContatos(c, contatos) {
     <div class="cl-chead"><span class="is-mono">CONTATOS · ${contatos.length}</span>${S.clNovoContato ? '' : `<button type="button" class="vc-btn primary" data-cf="abrir">${ico('adicionar')}<span>Adicionar contato</span></button>`}</div>
     ${form}
     ${contatos.length ? `<div class="tc-tbl"><table class="cl-ctbl"><thead><tr><th>NOME</th><th>CARGO</th><th>TELEFONES · LIGAR</th><th>E-MAILS</th></tr></thead><tbody>${contatos.map(k => `<tr>
-      <td class="k-n"><b>${esc(k.nome)}</b>${S.clContatosNovos.has(k.id) ? selo('Novo', '#4ADEDE') : ''}</td>
+      <td class="k-n"><b>${esc(k.nome)}</b>${S.clContatosNovos.has(k.id) ? selo('Novo', 'var(--is-cy)') : ''}</td>
       <td class="k-c">${esc(k.cargo || '—')}</td>
       <td class="k-t">${k.telefones.length ? k.telefones.map(tel).join('') : '<span class="cl-mut">—</span>'}</td>
       <td class="k-e">${k.emails.length ? k.emails.map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join('<br>') : '<span class="cl-mut">—</span>'}</td></tr>`).join('')}</tbody></table></div>`
@@ -712,7 +712,7 @@ function fichaPagamentos(c) {
   return `
     <div class="cl-pcards">${cards.map(([t, v, s, cls]) => `<div class="cl-pc ${cls}"><small class="is-mono">${t}</small><b>${v}</b><span>${s}</span></div>`).join('')}</div>
     ${fat.length ? `<div class="tc-tbl"><table class="cl-ftbl"><thead><tr><th>FATURA</th><th>COMPETÊNCIA</th><th>VENCIMENTO</th><th style="text-align:right">VALOR</th><th>PAGO EM</th><th>SITUAÇÃO</th></tr></thead><tbody>${fat.map(f => {
-      const [l, cor] = f.atrasada ? ['Acordo atrasado', '#FF6B7A'] : SIT[f.sit];
+      const [l, cor] = f.atrasada ? ['Acordo atrasado', 'var(--is-bad)'] : SIT[f.sit];
       return `<tr><td class="mono">${esc(f.codigo)}</td><td class="mono">${competencia(f.venc)}</td><td class="mono">${fmtDate(f.venc)}</td><td class="mono r">${brl(f.valor)}</td><td class="mono">${f.pago ? fmtDate(f.pago) : '—'}</td><td>${selo(l, cor)}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="empty">Nenhuma fatura cadastrada.</p>'}
     <p class="cl-nota">${nota}</p>`;
@@ -948,10 +948,10 @@ const OPERADOR = () => { try { return localStorage.getItem('cis-operador') || ''
 
 /* ====================== COBRANÇAS ====================== */
 const ST_PARC = {
-  vencido: { l: 'Vencido', c: '#FF6B7A', o: 0 },
-  em_aberto: { l: 'Em aberto', c: '#6F9FFF', o: 1 },
-  a_vencer: { l: 'À vencer', c: '#8FA6D6', o: 2 },
-  pago: { l: 'Pago', c: '#4ADEDE', o: 3 },
+  vencido: { l: 'Vencido', c: 'var(--is-bad)', o: 0 },
+  em_aberto: { l: 'Em aberto', c: 'var(--is-acc)', o: 1 },
+  a_vencer: { l: 'À vencer', c: 'var(--is-mut)', o: 2 },
+  pago: { l: 'Pago', c: 'var(--is-cy)', o: 3 },
 };
 const ORDEM_ST = ['vencido', 'em_aberto', 'a_vencer', 'pago'];
 const FORMAS = ['Pix', 'Boleto bancário', 'Cartão de crédito', 'Stripe', 'Transferência', 'Dinheiro'];
@@ -988,7 +988,6 @@ function renderCobrancas() {
   const f = S.cob, hj = new Date();
   const chaveFiltro = [f.st, f.view, f.cli, f.mes, f.dia, f.sort, f.dir].join('|');
   if (f._chave !== chaveFiltro) { f._chave = chaveFiltro; f.limite = 50; }
-  $$('[data-code]').forEach(e => (e.textContent = `IS/${e.dataset.code}-${pad(hj.getDate())}${pad(hj.getMonth() + 1)}`));
   // filtros
   const base = cobBase();
   $('#cobSeg').innerHTML = segHTML([{ k: 'all', l: 'TODOS', n: base.length }].concat(['a_vencer', 'em_aberto', 'pago', 'vencido'].map(k => ({ k, l: ST_PARC[k].l.toUpperCase(), cor: ST_PARC[k].c, n: base.filter(p => effStatus(p) === k).length }))), f.st, 'data-cst');
@@ -1162,15 +1161,15 @@ $('#cobExport').onclick = () => downloadXlsx(`cobrancas-${S.cob.mes || 'todos-os
 /* ====================== TENTATIVAS DE CONTATO (dashboard 03A) ====================== */
 // Cores fixas desta tela (iguais em todos os blocos)
 const CANAIS = [
-  { k: 'ligacao', l: 'TELEFONE', n: 'Telefone', c: '#6F9FFF', ic: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>' },
-  { k: 'whatsapp', l: 'WHATSAPP', n: 'WhatsApp', c: '#3DDC97', ic: '<path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z"/><path d="M9 10c0 3 2 5 5 5l1-1.5-2-1-1 1c-1-.5-1.5-1-2-2l1-1-1-2z"/>' },
-  { k: 'email', l: 'E-MAIL', n: 'E-mail', c: '#A28BFF', ic: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>' },
+  { k: 'ligacao', l: 'TELEFONE', n: 'Telefone', c: 'var(--is-acc)', ic: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>' },
+  { k: 'whatsapp', l: 'WHATSAPP', n: 'WhatsApp', c: 'var(--is-wa)', ic: '<path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z"/><path d="M9 10c0 3 2 5 5 5l1-1.5-2-1-1 1c-1-.5-1.5-1-2-2l1-1-1-2z"/>' },
+  { k: 'email', l: 'E-MAIL', n: 'E-mail', c: 'var(--is-violet)', ic: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>' },
 ];
 const RESULTADOS = [
-  { k: 'sem_resposta', l: 'Sem resposta', curto: 'SEM RESP.', c: '#FF6B7A' },
-  { k: 'falou_com_cliente', l: 'Falou com cliente', curto: 'FALOU', c: '#6F9FFF' },
-  { k: 'promessa_pagamento', l: 'Promessa de pagamento', curto: 'PROMESSA', c: '#4ADEDE' },
-  { k: 'retornar_depois', l: 'Retornar depois', curto: 'RETORNAR', c: '#F5C451' },
+  { k: 'sem_resposta', l: 'Sem resposta', curto: 'SEM RESP.', c: 'var(--is-bad)' },
+  { k: 'falou_com_cliente', l: 'Falou com cliente', curto: 'FALOU', c: 'var(--is-acc)' },
+  { k: 'promessa_pagamento', l: 'Promessa de pagamento', curto: 'PROMESSA', c: 'var(--is-cy)' },
+  { k: 'retornar_depois', l: 'Retornar depois', curto: 'RETORNAR', c: 'var(--is-warn)' },
 ];
 const canalDe = k => CANAIS.find(c => c.k === k) || CANAIS[0];
 const resDe = k => RESULTADOS.find(r => r.k === k) || RESULTADOS[0];
@@ -1178,7 +1177,7 @@ const HORA_INI = 8, HORA_FIM = 18; // horário de operação da curva por hora
 const hhmm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const dia = t => isoDate(new Date(t.created_at));
 const pctOuTraco = (a, b) => (b ? pctBR((a / b) * 100) : '—');
-const alfa = (hex, a) => hex + Math.round(Math.min(1, a) * 255).toString(16).padStart(2, '0');
+const alfa = (cor, a) => `color-mix(in srgb,${cor} ${Math.round(Math.min(1, a) * 100)}%,transparent)`;
 
 S.tc = { per: 'hoje', fCanal: 'all', fRes: 'all', q: '', limite: 50 };
 function tcPeriodo() {
@@ -1233,8 +1232,6 @@ const icoCanal = (d, c) => `<span class="tc-ic" style="color:${c};background:${a
 function renderTentativas() {
   const body = $('#tcBody'); if (!body) return;
   const per = tcPeriodo(), hj = new Date();
-  $('#tcCode').textContent = `IS/CTT-${pad(hj.getDate())}${pad(hj.getMonth() + 1)}`;
-  $('#tcLive').hidden = S.tc.per !== 'hoje';
   $$('[data-tper]').forEach(b => b.classList.toggle('on', b.dataset.tper === S.tc.per));
 
   if (S.loadError) {
@@ -1262,16 +1259,16 @@ function renderTentativas() {
       <div class="tc-kf"><div><span class="is-mono">TAXA DE CONTATO</span><b>${pctOuTraco(c.contato, c.total)}</b></div><div><span class="is-mono">PROMESSAS</span><b>${c.promessas}</b></div></div>
     </article>`).join('') + `
     <article class="is-card vc-k tc-k">
-      <div class="h"><span class="t">${icoCanal('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>', '#DCE5F7')}TOTAL</span>${chipVar(d.variacaoTotal, per.antTxt)}</div>
+      <div class="h"><span class="t">${icoCanal('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>', 'var(--is-ink2)')}TOTAL</span>${chipVar(d.variacaoTotal, per.antTxt)}</div>
       <div class="tc-vrow"><span class="v">${T}</span><span>tentativas</span></div>
-      ${sparkSVG(d.serieTotal, '#DCE5F7', 'tsp3')}
+      ${sparkSVG(d.serieTotal, 'var(--is-ink2)', 'tsp3')}
       <div class="tc-kf"><div><span class="is-mono">TAXA DE CONTATO</span><b>${pctOuTraco(d.contato, T)}</b></div><div><span class="is-mono">POR CLIENTE</span><b>${d.clientes ? (T / d.clientes).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—'}</b></div></div>
     </article>`;
 
   // Rosca de canais
   const C = 2 * Math.PI * 15.9; let off = 0;
-  const donut = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="#0A1229" stroke-width="4.5"/><circle cx="21" cy="21" r="19.6" fill="none" stroke="#24305A" stroke-width=".3" stroke-dasharray=".6 1.4"/>` +
-    (T ? d.porCanal.filter(c => c.total).map(c => { const len = (c.total / T) * C; const s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${c.c}" stroke-width="4.5" stroke-dasharray="${Math.max(len - 0.7, 0)} ${C}" stroke-dashoffset="${-off}"/>`; off += len; return s; }).join('') : '');
+  const donut = `<circle cx="21" cy="21" r="15.9" fill="none" stroke-width="4.5" style="stroke:var(--is-track)"/><circle cx="21" cy="21" r="19.6" fill="none" stroke-width=".3" stroke-dasharray=".6 1.4" style="stroke:var(--is-line)"/>` +
+    (T ? d.porCanal.filter(c => c.total).map(c => { const len = (c.total / T) * C; const s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke-width="4.5" stroke-dasharray="${Math.max(len - 0.7, 0)} ${C}" stroke-dashoffset="${-off}" style="stroke:${c.c}"/>`; off += len; return s; }).join('') : '');
   const comTent = d.porCanal.filter(c => c.total);
   const ord = comTent.slice().sort((a, b) => b.contato / b.total - a.contato / a.total);
   const best = ord[0], worst = ord.length > 1 ? ord[ord.length - 1] : null;
@@ -1409,7 +1406,7 @@ const exportTenXlsx = () => {
 };
 
 /* ====================== ACORDOS ====================== */
-const ST_ACO = { ofertado: { l: 'Acordo ofertado', c: '#F5C451', o: 0 }, pago: { l: 'Acordo pago', c: '#4ADEDE', o: 1 }, rejeitado: { l: 'Rejeitado', c: '#FF6B7A', o: 2 } };
+const ST_ACO = { ofertado: { l: 'Acordo ofertado', c: 'var(--is-warn)', o: 0 }, pago: { l: 'Acordo pago', c: 'var(--is-cy)', o: 1 }, rejeitado: { l: 'Rejeitado', c: 'var(--is-bad)', o: 2 } };
 const DESCONTO_MAX = 50, PARCELAS_MAX = 12;
 const acoCod = a => '#AC-' + String(a.codigo ?? 0).padStart(4, '0');
 const acoCrono = a => a.acordo_parcelas.slice().sort((x, y) => (y.entrada - x.entrada) || x.numero - y.numero);
@@ -1457,7 +1454,7 @@ function renderAcordoDetalhe() {
   const desc = num(a.desconto_percentual), div = num(a.divida_original) || num(a.valor_total);
   const parcVal = a.acordo_parcelas.find(p => !p.entrada)?.valor;
   const originais = (a.parcelas_originais || []).map(id => S.parcelas.find(p => p.id === id)).filter(Boolean);
-  const situ = p => p.status === 'pago' ? chip('Pago', '#4ADEDE') : p.status === 'cancelada' ? chip('Cancelada', '#8FA6D6') : chip(p.vencimento < today() ? 'Atrasada' : 'Aguardando', p.vencimento < today() ? '#FF6B7A' : '#F5C451');
+  const situ = p => p.status === 'pago' ? chip('Pago', 'var(--is-cy)') : p.status === 'cancelada' ? chip('Cancelada', 'var(--is-mut)') : chip(p.vencimento < today() ? 'Atrasada' : 'Aguardando', p.vencimento < today() ? 'var(--is-bad)' : 'var(--is-warn)');
   box.innerHTML = `
     <div class="ac-h"><span class="is-mono">MOD/02 · CONDIÇÕES · ${acoCod(a)}</span><h2>${esc(c.nome)}</h2>${chip(st.l, st.c)}</div>
     <div class="cl-grid g-2">
@@ -1504,7 +1501,7 @@ acoTela.addEventListener('click', async e => {
   if (ac === 'pago') return quitarAcordo(a);
   if (ac === 'excluir') { if (confirmDel(`Excluir o acordo ${acoCod(a)} de ${c.nome}?`)) { S.selAcordo = null; run(sb.from('acordos').delete().eq('id', a.id), 'Acordo excluído.'); } return; }
   if (ac === 'rejeitar') janela({
-    rotulo: `ACORDO ${acoCod(a)}`, titulo: 'Marcar como rejeitado', selos: chip(c.nome, '#8FA6D6'), origem: t.closest('button'),
+    rotulo: `ACORDO ${acoCod(a)}`, titulo: 'Marcar como rejeitado', selos: chip(c.nome, 'var(--is-mut)'), origem: t.closest('button'),
     corpo: `<form class="md-form" onsubmit="return false"><label class="field full">MOTIVO DA RECUSA *<textarea name="motivo" rows="4" placeholder="Ex.: cliente pediu prazo maior"></textarea></label><div class="md-err" role="alert"></div></form>`,
     acoes: [{ label: 'Cancelar' }, { label: 'Marcar como rejeitado', cls: 'primary', onClick: async d => {
       const motivo = $('[name=motivo]', d).value.trim();
@@ -1602,9 +1599,9 @@ function calcOferta(d) {
 $('#acoNew').onclick = () => ofertarAcordo();
 
 /* ====================== CANCELAMENTOS ====================== */
-const TIPO_CAN = { cancelamento: { l: 'Cancelamento', c: '#FF6B7A' }, nao_iniciado: { l: 'Não iniciado', c: '#A28BFF' } };
-const ST_CAN = { nao_iniciado: { l: 'Não iniciado', c: '#6F9FFF' }, em_andamento: { l: 'Em andamento', c: '#F5C451' }, cancelado: { l: 'Cancelado', c: '#4ADEDE' } };
-const PAG_CAN = { em_aberto: { l: 'Em aberto', c: '#8FA6D6' }, pago: { l: 'Pago', c: '#4ADEDE' }, nao_pago: { l: 'Não pago', c: '#FF6B7A' } };
+const TIPO_CAN = { cancelamento: { l: 'Cancelamento', c: 'var(--is-bad)' }, nao_iniciado: { l: 'Não iniciado', c: 'var(--is-violet)' } };
+const ST_CAN = { nao_iniciado: { l: 'Não iniciado', c: 'var(--is-acc)' }, em_andamento: { l: 'Em andamento', c: 'var(--is-warn)' }, cancelado: { l: 'Cancelado', c: 'var(--is-cy)' } };
+const PAG_CAN = { em_aberto: { l: 'Em aberto', c: 'var(--is-mut)' }, pago: { l: 'Pago', c: 'var(--is-cy)' }, nao_pago: { l: 'Não pago', c: 'var(--is-bad)' } };
 S.can = { tipo: 'all', pag: 'all', q: '', sort: 'data', dir: -1 };
 
 // Memória de cálculo: fidelidade = prazo do contrato; "Não iniciado" não tem multa
@@ -1651,7 +1648,7 @@ function renderCancelamentos() {
     const c = cliById(k.cliente_id), m = calcDe(k);
     return `<tr data-kid="${k.id}" tabindex="0" aria-label="Solicitação de ${esc(c.nome)}">
       <td class="c-cli">${cliNome(c)}</td><td data-l="VALOR DA PARCELA" class="r">${brlR(k.valor_parcela)}</td><td data-l="TEMPO DE CONTRATO" class="mono">${k.tempo_contrato_meses}/${m.prazo} meses</td>
-      <td data-l="TIPO">${chip(TIPO_CAN[k.tipo].l, TIPO_CAN[k.tipo].c)}</td><td data-l="TEM MULTA">${m.temMulta ? chip('Sim', '#F5C451') : chip('Não', '#8FA6D6')}</td>
+      <td data-l="TIPO">${chip(TIPO_CAN[k.tipo].l, TIPO_CAN[k.tipo].c)}</td><td data-l="TEM MULTA">${m.temMulta ? chip('Sim', 'var(--is-warn)') : chip('Não', 'var(--is-mut)')}</td>
       <td data-l="VALOR MULTA" class="r">${m.temMulta ? brlR(m.total) : '<span class="fin-sub">—</span>'}</td><td data-l="STATUS">${chip(ST_CAN[k.status].l, ST_CAN[k.status].c)}</td><td data-l="PAGAMENTO">${chip(PAG_CAN[k.pagamento].l, PAG_CAN[k.pagamento].c)}</td></tr>`;
   }).join('') : '<tr><td colspan="8" class="empty">Nenhuma solicitação com esses filtros.</td></tr>';
 }
@@ -1876,9 +1873,13 @@ $('#tenExport').onclick = abrirExportacao;
 // Atalhos escondidos do Dashboard: Ctrl+A abre a exportação, Ctrl+C copia o relatório
 document.addEventListener('keydown', e => {
   if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || !dashAtivo() || !$('#app') || $('#app').hidden) return;
-  const k = e.key.toLowerCase(); if (k !== 'a' && k !== 'c') return;
+  const k = e.key.toLowerCase(); if (!'acps'.includes(k) || k.length !== 1) return;
   const t = e.target;
+  if (k === 'p') { e.preventDefault(); if (!document.querySelector('dialog[open], .modal-bg')) abrirImagem(); return; } // no Dashboard, Ctrl+P exporta imagem em vez de imprimir
+  if (k === 's') { e.preventDefault(); if (!$('.modal-bg') && (!document.querySelector('dialog[open]') || $('dialog[open][data-img]'))) baixarImagem(); return; }
   if (t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return; // campos de texto mantêm o comportamento normal
+  if (k === 'c' && $('dialog[open][data-img]')) { if (String(getSelection()).trim()) return; e.preventDefault(); copiarImagem(); return; }
+  if (document.querySelector('dialog[open]')) return; // outras janelas abertas: comportamento normal
   if (k === 'a') {
     const pre = $('.modal-bg .export-pre');
     if (pre) { e.preventDefault(); const r = document.createRange(); r.selectNodeContents(pre); getSelection().removeAllRanges(); getSelection().addRange(r); return; } // na exportação, seleciona só a prévia
@@ -1890,9 +1891,183 @@ document.addEventListener('keydown', e => {
   }
 });
 
+/* ====================== DASHBOARD: exportar imagem (Ctrl+P · Ctrl+C · Ctrl+S) ====================== */
+const nomeDash = () => (S.dashView === 'tentativas' ? 'Tentativas de contato' : 'Visão da carteira');
+const arquivoDash = () => `dashboard-${S.dashView === 'tentativas' ? 'tentativas-de-contato' : 'visao-da-carteira'}-${today()}.png`;
+S.img = null; // { chave, blob, url }
+function gerarImagem() {
+  const no = $(`[data-dash="${S.dashView}"]`, dashScreen);
+  const chave = S.dashView + '|' + document.documentElement.dataset.theme + '|' + no.offsetWidth + '|' + no.innerHTML.length;
+  if (S.img && S.img.chave === chave) return S.img.promessa;
+  const fundo = getComputedStyle(document.body).backgroundColor;
+  const promessa = (async () => {
+    await document.fonts.ready;
+    // ícones <use href="#i-..."> apontam para o sprite fora da área capturada: embute o desenho durante a captura
+    const volta = [...no.querySelectorAll('svg use')].map(u => {
+      const svg = u.closest('svg'), sym = document.querySelector(u.getAttribute('href') || '');
+      if (!svg || !sym) return null;
+      const antes = svg.innerHTML, vb = svg.getAttribute('viewBox');
+      svg.setAttribute('viewBox', sym.getAttribute('viewBox')); svg.innerHTML = sym.innerHTML;
+      return () => { svg.innerHTML = antes; vb === null ? svg.removeAttribute('viewBox') : svg.setAttribute('viewBox', vb); };
+    }).filter(Boolean);
+    try {
+    const blob = await toBlob(no, {
+      pixelRatio: 2, backgroundColor: fundo, cacheBust: false,
+      style: { margin: '0', padding: '28px' }, width: no.offsetWidth + 56, height: no.offsetHeight + 56,
+      filter: el => !(el.classList && (el.classList.contains('vc-cal') || el.classList.contains('dash-menu') || el.classList.contains('vc-tip'))),
+    });
+    if (!blob) throw new Error('A imagem saiu vazia.');
+    return blob;
+    } finally { volta.forEach(f => f()); }
+  })();
+  if (S.img?.url) URL.revokeObjectURL(S.img.url);
+  S.img = { chave, promessa, url: null };
+  promessa.catch(() => { if (S.img?.promessa === promessa) S.img = null; });
+  return promessa;
+}
+async function baixarImagem() {
+  try {
+    const blob = await gerarImagem();
+    const url = URL.createObjectURL(blob), lnk = Object.assign(document.createElement('a'), { href: url, download: arquivoDash() });
+    document.body.append(lnk); lnk.click(); lnk.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Imagem PNG baixada', 'ok');
+  } catch (e) { fail(e); }
+}
+async function copiarImagem() {
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('este navegador não copia imagens. Use "Baixar PNG".');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': gerarImagem() })]);
+    toast('Imagem copiada para a área de transferência', 'ok');
+  } catch (e) { toast('Não foi possível copiar a imagem: ' + (e?.message || e), 'err'); }
+}
+function abrirImagem() {
+  const d = janela({
+    rotulo: 'EXPORTAR IMAGEM', titulo: `Dashboard · ${nomeDash()}`, largo: true,
+    corpo: `<div class="img-prev" aria-busy="true"><div class="img-load"><div class="spinner"></div><p>Gerando a imagem…</p></div></div>
+      <p class="md-hint img-dica">Atalhos no Dashboard: <kbd>Ctrl</kbd> + <kbd>P</kbd> abre esta prévia · <kbd>Ctrl</kbd> + <kbd>C</kbd> copia a imagem · <kbd>Ctrl</kbd> + <kbd>S</kbd> baixa o PNG direto.</p>`,
+    acoes: [
+      { label: 'Fechar' },
+      { label: `${ico('copiar')}<span>Copiar imagem</span>`, onClick: async () => { await copiarImagem(); return false; } },
+      { label: `${ico('download')}<span>Baixar PNG</span>`, cls: 'primary', onClick: async () => { await baixarImagem(); return false; } },
+    ],
+  });
+  d.dataset.img = '';
+  $$('.md-f .vc-btn', d).forEach(b => (b.disabled = true));
+  $('.md-f .vc-btn:first-child', d).disabled = false;
+  gerarImagem().then(blob => {
+    if (!d.isConnected) return;
+    const url = URL.createObjectURL(blob);
+    d.addEventListener('close', () => URL.revokeObjectURL(url));
+    const box = $('.img-prev', d); box.removeAttribute('aria-busy');
+    box.innerHTML = `<img src="${url}" alt="Prévia da imagem do dashboard ${esc(nomeDash())}">`;
+    $$('.md-f .vc-btn', d).forEach(b => (b.disabled = false));
+    $('.md-f .primary', d)?.focus();
+  }).catch(e => {
+    if (!d.isConnected) return;
+    $('.img-prev', d).innerHTML = `<div class="img-load"><p>Não foi possível gerar a imagem.</p><p class="md-hint">${esc(e?.message || String(e))}</p></div>`;
+  });
+}
+
+/* ====================== TOPO: conexão, tema e notificações ====================== */
+const VERSAO = 'v3.0.0';
+function conexao(st, erro = '') {
+  const b = $('#tbConn'); if (!b) return;
+  if (st === 'on' && !navigator.onLine) st = 'off';
+  b.dataset.st = st;
+  const hora = S.sincronizado ? S.sincronizado.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+  $('span', b).textContent = st === 'on' ? 'Conectado' : st === 'sync' ? 'Conectando…' : 'Desconectado';
+  b.title = st === 'on' ? `Integrado ao Ideal Sales · sincronizado às ${hora}. Clique para sincronizar de novo.`
+    : st === 'sync' ? 'Conectando ao Ideal Sales…'
+      : `Sem conexão com o Ideal Sales${erro ? ': ' + erro : navigator.onLine ? '' : ' (sem internet)'}. Clique para tentar de novo.`;
+  b.setAttribute('aria-label', b.title);
+}
+$('#tbConn').onclick = () => { if ($('#tbConn').dataset.st !== 'sync') refresh('Dados sincronizados com o Ideal Sales.'); };
+addEventListener('offline', () => conexao('off'));
+addEventListener('online', () => refresh());
+
+function temaAtual() { return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'; }
+function syncTema() {
+  const claro = temaAtual() === 'light', b = $('#tbTema');
+  b.setAttribute('aria-label', claro ? 'Mudar para o tema escuro' : 'Mudar para o tema claro');
+  b.title = claro ? 'Tema escuro' : 'Tema claro';
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', claro ? 'light' : 'dark');
+}
+$('#tbTema').onclick = () => {
+  const root = document.documentElement, novo = temaAtual() === 'light' ? 'dark' : 'light';
+  root.classList.add('theme-anim'); root.dataset.theme = novo;
+  try { localStorage.setItem('is-theme', novo); } catch (e) { }
+  syncTema(); setTimeout(() => root.classList.remove('theme-anim'), 260);
+};
+syncTema();
+
+function notificacoes() {
+  if (!S.loaded) return [];
+  const hj = today(), itens = [];
+  const venc = S.parcelas.filter(p => effStatus(p) === 'vencido');
+  if (venc.length) itens.push({ k: 'venc', tom: 'bad', ic: 'alerta', t: `${venc.length} parcela${venc.length > 1 ? 's' : ''} vencida${venc.length > 1 ? 's' : ''}`, s: `${brl0(venc.reduce((s, p) => s + num(p.valor), 0))} em atraso`, go: () => cobAbrir({ st: 'vencido' }) });
+  const hoje = S.parcelas.filter(p => p.status !== 'pago' && p.vencimento === hj);
+  if (hoje.length) itens.push({ k: 'hoje', tom: 'warn', ic: 'pendente', t: `${hoje.length} parcela${hoje.length > 1 ? 's vencem' : ' vence'} hoje`, s: brl0(hoje.reduce((s, p) => s + num(p.valor), 0)), go: () => cobAbrir({ dia: hj, mes: hj.slice(0, 7) }) });
+  const prom = S.tentativas.filter(t => t.resultado === 'promessa_pagamento' && (t.created_at || '').slice(0, 10) >= hojeMais(-7));
+  if (prom.length) itens.push({ k: 'prom', tom: 'ok', ic: 'whatsapp', t: `${prom.length} promessa${prom.length > 1 ? 's' : ''} de pagamento`, s: 'Nos últimos 7 dias', go: () => { go('Dashboard'); setDashView('tentativas'); } });
+  const ofert = S.acordos.filter(x => x.status === 'ofertado');
+  if (ofert.length) itens.push({ k: 'aco', tom: 'warn', ic: 'acordos', t: `${ofert.length} acordo${ofert.length > 1 ? 's' : ''} aguardando resposta`, s: 'Ofertados ao cliente', go: () => { S.aco.st = 'ofertado'; renderAcordos(); go('Acordos'); } });
+  const canc = S.cancelamentos.filter(x => x.status !== 'cancelado');
+  if (canc.length) itens.push({ k: 'can', tom: 'violet', ic: 'cancelamentos', t: `${canc.length} cancelamento${canc.length > 1 ? 's' : ''} em aberto`, s: 'Não iniciados ou em andamento', go: () => go('Cancelamentos') });
+  const ren = S.clientes.filter(c => statusContrato(c) === 'renovacao');
+  if (ren.length) itens.push({ k: 'ren', tom: 'info', ic: 'renovacao', t: `${ren.length} contrato${ren.length > 1 ? 's' : ''} em renovação`, s: 'Vencem nos próximos 60 dias', go: () => go('Clientes') });
+  return itens;
+}
+const assinaturaNotif = itens => itens.map(i => i.k + ':' + i.t).join('|');
+function renderNotificacoes() {
+  const itens = notificacoes(), pop = $('#ntPop');
+  let lidas = ''; try { lidas = localStorage.getItem('cis-notif-lidas') || ''; } catch (e) { }
+  const novas = itens.length && assinaturaNotif(itens) !== lidas ? itens.length : 0, badge = $('#tbBadge');
+  badge.hidden = !novas; badge.textContent = novas > 9 ? '9+' : novas;
+  $('#tbNotif').setAttribute('aria-label', novas ? `Notificações: ${novas} nova${novas > 1 ? 's' : ''}` : 'Notificações');
+  pop.innerHTML = `<header><b>Notificações</b>${itens.length ? `<button type="button" class="nt-lidas" data-nt-lidas ${novas ? '' : 'disabled'}>Marcar como lidas</button>` : ''}</header>
+    ${!S.loaded ? '<p class="nt-vazio">Carregando…</p>' : itens.length ? `<ul>${itens.map((i, n) => `<li><button type="button" data-nt="${n}" data-tone="${i.tom}"><span class="nt-ic">${ico(i.ic)}</span><span class="nt-tx"><b>${esc(i.t)}</b><small>${esc(i.s)}</small></span><span class="nt-go" aria-hidden="true">›</span></button></li>`).join('')}</ul>` : '<p class="nt-vazio">Nada pendente por aqui.</p>'}`;
+  S.notif = itens;
+}
+function fecharNotif() { $('#ntPop').hidden = true; $('#tbNotif').setAttribute('aria-expanded', 'false'); }
+$('#tbNotif').onclick = () => {
+  const abrir = $('#ntPop').hidden;
+  if (!abrir) return fecharNotif();
+  renderNotificacoes(); $('#ntPop').hidden = false; $('#tbNotif').setAttribute('aria-expanded', 'true');
+  $('#ntPop button:not([disabled])')?.focus();
+};
+$('#ntPop').addEventListener('click', e => {
+  if (e.target.closest('[data-nt-lidas]')) { try { localStorage.setItem('cis-notif-lidas', assinaturaNotif(S.notif || [])); } catch (er) { } renderNotificacoes(); $('#tbNotif').focus(); return; }
+  const b = e.target.closest('[data-nt]'); if (!b) return;
+  const it = S.notif[+b.dataset.nt]; fecharNotif(); it?.go(); closeDrawer();
+});
+document.addEventListener('click', e => { if (!e.target.closest('.tb-nt')) fecharNotif(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ntPop').hidden) { fecharNotif(); $('#tbNotif').focus(); } });
+
+/* ====================== CONFIGURAÇÕES ====================== */
+function abrirConfig() {
+  closeDrawer();
+  const nome = $('#userEmail').textContent.trim(), email = S.user?.email || '';
+  janela({
+    rotulo: 'SISTEMA', titulo: 'Configurações', origem: $('#abrirConfig'),
+    corpo: `<div class="cfg">
+      <div class="cfg-l"><span class="user__avatar" aria-hidden="true">${esc(initials(nome))}</span><div><small class="is-mono">NOME DO USUÁRIO</small><b>${esc(nome)}</b>${email ? `<span>${esc(email)}</span>` : ''}</div></div>
+      <div class="cfg-l"><span class="cfg-ic" aria-hidden="true">${ico('configuracoes')}</span><div><small class="is-mono">VERSÃO DO SISTEMA</small><b class="mono">${VERSAO}</b></div></div>
+    </div>`,
+    acoes: [
+      { label: `${ico('sair')}<span>Sair</span>`, cls: 'fin-del', esquerda: true, onClick: async () => {
+        if (LOGIN_ATIVO) { await sb.auth.signOut(); return true; }
+        toast('O login está desligado nesta versão de teste, então não há sessão para encerrar.');
+        return false;
+      } },
+      { label: 'Fechar', cls: 'primary' },
+    ],
+  });
+}
+$('#abrirConfig').onclick = abrirConfig;
+
 /* ====================== render geral ====================== */
 function renderAll() {
-  renderDashboard(); renderClientes(); renderCobrancas(); renderTentativas(); renderAcordos(); renderCancelamentos();
+  renderDashboard(); renderClientes(); renderCobrancas(); renderTentativas(); renderAcordos(); renderCancelamentos(); renderNotificacoes();
 }
 
 /* ====================== autenticação ====================== */
@@ -1948,7 +2123,7 @@ async function showApp(session) {
   $('#userEmail').textContent = nome || session.user.email;
   $('#avatar').textContent = initials(nome || session.user.email);
   $('#boot').hidden = true; $('#login').hidden = true; $('#app').hidden = false;
-  if (!started) { started = true; renderDashboard(); renderTentativas(); agendarAoVivo(); await refresh(); }
+  if (!started) { started = true; renderDashboard(); renderTentativas(); renderNotificacoes(); agendarAoVivo(); await refresh(); }
 }
 function showLogin() {
   started = false; S.user = null;

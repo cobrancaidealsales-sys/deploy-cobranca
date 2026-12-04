@@ -11,9 +11,10 @@ Sistema de gestão de cobrança (Dashboard, Clientes, Cobranças, Tentativas, Ac
 wrangler.jsonc              configuração do Cloudflare Worker (serve a pasta public/)
 public/index.html           telas e layout
 public/assets/app.js        lógica do sistema
-public/assets/styles.css    visual (mesmo do protótipo offline)
+public/assets/styles.css    visual, com os temas claro e escuro (tokens --is-*)
+public/assets/tema.js       aplica o tema salvo antes do CSS carregar (evita piscar)
 public/assets/config.js     URL e chave pública do Supabase
-public/assets/vendor-*.js   bibliotecas empacotadas (supabase-js, leitura/escrita de XLSX)
+public/assets/vendor-*.js   bibliotecas empacotadas (supabase-js, XLSX, html-to-image)
 public/_headers             cabeçalhos de segurança
 supabase/migrations/        SQL do banco (já aplicado)
 ```
@@ -32,6 +33,13 @@ neste modo:** qualquer pessoa com o link vê e altera tudo.
 
 Para religar o login: troque `LOGIN_ATIVO` para `true`, remova as políticas `anon_all_temp` e revogue o acesso do papel
 `anon` no Supabase. Depois configure em **Authentication → URL Configuration** a URL do site.
+
+## Tema e atalhos
+
+- **Tema claro/escuro:** botão no canto superior direito. A escolha fica salva no navegador; sem escolha, segue o sistema operacional.
+- **Dashboard:** `Ctrl+A` abre a exportação do relatório em texto, `Ctrl+C` copia o relatório, `Ctrl+P` abre a prévia da imagem
+  (com a prévia aberta, `Ctrl+C` copia a imagem) e `Ctrl+S` baixa o PNG direto.
+- **Menu lateral:** `Ctrl+→` abre e `Ctrl+←` fecha.
 
 ## Regras de negócio
 
