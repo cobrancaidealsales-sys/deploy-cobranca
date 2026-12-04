@@ -957,7 +957,7 @@ const ORDEM_ST = ['vencido', 'em_aberto', 'a_vencer', 'pago'];
 const FORMAS = ['Pix', 'Boleto bancário', 'Cartão de crédito', 'Stripe', 'Transferência', 'Dinheiro'];
 const compDe = p => (p.competencia || p.vencimento).slice(0, 7);
 const parcRot = p => `${pad(p.numero)}/${pad(p.total || 12)}`;
-S.cob = { st: 'all', view: 'lista', cli: '', mes: '', dia: null, sort: 'status', dir: 1 };
+S.cob = { st: 'all', view: 'lista', cli: '', mes: '', dia: null, sort: 'status', dir: 1, limite: 50 };
 
 function cobBase() {
   const f = S.cob;
@@ -986,6 +986,8 @@ function cobAbrir(filtros = {}) {
 
 function renderCobrancas() {
   const f = S.cob, hj = new Date();
+  const chaveFiltro = [f.st, f.view, f.cli, f.mes, f.dia, f.sort, f.dir].join('|');
+  if (f._chave !== chaveFiltro) { f._chave = chaveFiltro; f.limite = 50; }
   $$('[data-code]').forEach(e => (e.textContent = `IS/${e.dataset.code}-${pad(hj.getDate())}${pad(hj.getMonth() + 1)}`));
   // filtros
   const base = cobBase();
@@ -1009,7 +1011,8 @@ const COB_COLS = [
   { k: 'cliente', l: 'Cliente', cls: 'c-cli' }, { k: 'parcela', l: 'Parcela' }, { k: 'competencia', l: 'Competência' }, { k: 'vencimento', l: 'Vencimento' },
   { k: 'valor', l: 'Valor', cls: 'r' }, { k: 'status', l: 'Status' }, { k: 'pago', l: 'Pago em' }, { k: 'acoes', l: '', sort: false },
 ];
-function cobTabela(l) {
+function cobTabela(todas) {
+  const l = todas.slice(0, S.cob.limite), resto = todas.length - l.length;
   return `<div class="cl-sortbar fin-sortbar" id="cobSortBar" role="group" aria-label="Ordenar lista"></div>
   <div class="tc-tbl"><table class="fin-tbl"><thead><tr id="cobHead"></tr></thead><tbody>${l.length ? l.map(p => {
     const c = cliById(p.cliente_id), st = ST_PARC[effStatus(p)];
@@ -1018,7 +1021,8 @@ function cobTabela(l) {
       <td data-l="VENCIMENTO" class="mono">${fmtDate(p.vencimento)}</td><td data-l="VALOR" class="r">${brlR(p.valor)}</td><td data-l="STATUS">${chip(st.l, st.c)}</td>
       <td data-l="PAGO EM" class="mono">${p.pago_em && p.status === 'pago' ? fmtDate(p.pago_em) : '—'}</td>
       <td class="fin-acts">${p.status !== 'pago' ? `<button type="button" class="vc-btn fin-ok" data-baixar="${p.id}">Baixar</button>` : ''}<button type="button" class="vc-btn" data-detalhe="${p.id}">Detalhes</button></td></tr>`;
-  }).join('') : '<tr><td colspan="8" class="empty">Nenhuma parcela com esses filtros.</td></tr>'}</tbody></table></div>`;
+  }).join('') : '<tr><td colspan="8" class="empty">Nenhuma parcela com esses filtros.</td></tr>'}</tbody></table></div>
+  ${resto > 0 ? `<div class="tc-more"><button type="button" class="vc-btn" data-cob-mais>CARREGAR MAIS (${resto})</button></div>` : ''}`;
 }
 function cobKanban(l) {
   const cols = S.cob.st === 'all' ? ORDEM_ST : [S.cob.st];
@@ -1035,7 +1039,7 @@ function cobCalendario() {
   const l = S.parcelas.filter(p => (!S.cob.cli || p.cliente_id === S.cob.cli) && (S.cob.st === 'all' || effStatus(p) === S.cob.st) && p.vencimento.startsWith(ym));
   const first = new Date(y, m - 1, 1).getDay(), dias = new Date(y, m, 0).getDate();
   const doDia = iso => l.filter(p => p.vencimento === iso).sort((a, b) => ST_PARC[effStatus(a)].o - ST_PARC[effStatus(b)].o);
-  const item = p => { const st = ST_PARC[effStatus(p)]; return `<button type="button" class="fin-ev" style="border-left-color:${st.c}" data-detalhe="${p.id}" title="${esc(cliById(p.cliente_id).nome)} · ${brl(p.valor)} · ${st.l}"><span>${esc(cliById(p.cliente_id).nome)}</span><span class="fin-money">${brl(p.valor).replace('R$', '').trim()}</span></button>`; };
+  const item = p => { const st = ST_PARC[effStatus(p)]; return `<button type="button" class="fin-ev" style="border-left-color:${st.c}" data-detalhe="${p.id}" title="${esc(cliById(p.cliente_id).nome)} · ${brl(p.valor)} · ${st.l}"><span class="ev-n">${esc(cliById(p.cliente_id).nome)}</span><span class="fin-money ev-v">${brl(p.valor)}</span></button>`; };
   let grid = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'].map(d => `<div class="fin-dow">${d}</div>`).join('');
   for (let i = 0; i < first; i++) grid += '<div class="fin-day out"></div>';
   let agenda = '';
@@ -1063,6 +1067,7 @@ cobTela.addEventListener('click', e => {
   const dt = t.closest('[data-detalhe]'); if (dt) return detalheParcela(S.parcelas.find(p => p.id === dt.dataset.detalhe), dt);
   const tr = t.closest('tr[data-pid]'); if (tr) return detalheParcela(S.parcelas.find(p => p.id === tr.dataset.pid), tr);
   if (t.closest('[data-reload-cob]')) return refresh('Lista recarregada.');
+  if (t.closest('[data-cob-mais]')) { S.cob.limite += 50; return renderCobrancas(); }
 });
 cobTela.addEventListener('keydown', e => { const tr = e.target.closest('tr[data-pid]'); if (tr && e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); detalheParcela(S.parcelas.find(p => p.id === tr.dataset.pid), tr); } });
 $('#cobCliente').addEventListener('change', e => { S.cob.cli = e.target.value; renderCobrancas(); });
@@ -1439,8 +1444,8 @@ function renderAcordos() {
     const c = cliById(a.cliente_id), st = ST_ACO[a.status], cr = a.acordo_parcelas, pagas = cr.filter(p => p.status === 'pago').length;
     return `<tr data-aid="${a.id}" tabindex="0" class="${S.selAcordo === a.id ? 'sel' : ''}" aria-label="Acordo ${acoCod(a)} de ${esc(c.nome)}">
       <td class="c-cli"><b class="fin-nome">${esc(c.nome)}</b><span class="fin-cnpj">${acoCod(a)} · ${fmtDate(a.created_at)}</span></td>
-      <td data-l="VALOR" class="r">${brlR(a.valor_total)}${num(a.desconto_percentual) > 0 ? `<span class="fin-sub">−${fmtPct(a.desconto_percentual)} de ${brl(a.divida_original)}</span>` : ''}</td>
-      <td data-l="PARCELAS"><span class="mono">${acoParcLabel(a)}</span>${a.status !== 'rejeitado' && cr.length ? `<span class="fin-prog" role="img" aria-label="${pagas} de ${cr.length} pagas"><i style="width:${(pagas / cr.length) * 100}%"></i></span><span class="fin-sub">${pagas}/${cr.length} pagas</span>` : ''}</td>
+      <td data-l="VALOR" class="r"><span class="fin-cel">${brlR(a.valor_total)}${num(a.desconto_percentual) > 0 ? `<span class="fin-sub">−${fmtPct(a.desconto_percentual)} de ${brl(a.divida_original)}</span>` : ''}</span></td>
+      <td data-l="PARCELAS"><span class="fin-cel"><span class="mono">${acoParcLabel(a)}</span>${a.status !== 'rejeitado' && cr.length ? `<span class="fin-prog" role="img" aria-label="${pagas} de ${cr.length} pagas"><i style="width:${(pagas / cr.length) * 100}%"></i></span><span class="fin-sub">${pagas}/${cr.length} pagas</span>` : ''}</span></td>
       <td data-l="STATUS">${chip(st.l, st.c)}</td></tr>`;
   }).join('') : '<tr><td colspan="4" class="empty">Nenhum acordo com esses filtros.</td></tr>';
   renderAcordoDetalhe();
