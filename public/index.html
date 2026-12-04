@@ -37,7 +37,7 @@
     </button>
   </div>
 
-  <nav class="nav" aria-label="Telas do sistema"><button type="button" data-screen="Dashboard" class="navitem active" title="Dashboard"><svg class="ico" aria-hidden="true"><use href="#i-dashboard"/></svg><span>Dashboard</span></button><button type="button" data-screen="Clientes" class="navitem" title="Clientes"><svg class="ico" aria-hidden="true"><use href="#i-clientes"/></svg><span>Clientes</span></button><button type="button" data-screen="Cobranças" class="navitem" title="Cobranças"><svg class="ico" aria-hidden="true"><use href="#i-cobrancas"/></svg><span>Cobranças</span></button><button type="button" data-screen="Tentativas" class="navitem" title="Tentativas"><svg class="ico" aria-hidden="true"><use href="#i-tentativas"/></svg><span>Tentativas</span></button><button type="button" data-screen="Acordos" class="navitem" title="Acordos"><svg class="ico" aria-hidden="true"><use href="#i-acordos"/></svg><span>Acordos</span></button><button type="button" data-screen="Cancelamentos" class="navitem" title="Cancelamentos"><svg class="ico" aria-hidden="true"><use href="#i-cancelamentos"/></svg><span>Cancelamentos</span></button><button type="button" data-screen="Renovação" class="navitem" disabled title="Renovação (desligado)"><svg class="ico" aria-hidden="true"><use href="#i-renovacao"/></svg><span>Renovação</span><em>OFF</em></button></nav>
+  <nav class="nav" aria-label="Telas do sistema"><button type="button" data-screen="Dashboard" class="navitem active" title="Dashboard"><svg class="ico" aria-hidden="true"><use href="#i-dashboard"/></svg><span>Dashboard</span></button><button type="button" data-screen="Clientes" class="navitem" title="Clientes"><svg class="ico" aria-hidden="true"><use href="#i-clientes"/></svg><span>Clientes</span></button><button type="button" data-screen="Cobranças" class="navitem" title="Cobranças"><svg class="ico" aria-hidden="true"><use href="#i-cobrancas"/></svg><span>Cobranças</span></button><button type="button" data-screen="Acordos" class="navitem" title="Acordos"><svg class="ico" aria-hidden="true"><use href="#i-acordos"/></svg><span>Acordos</span></button><button type="button" data-screen="Cancelamentos" class="navitem" title="Cancelamentos"><svg class="ico" aria-hidden="true"><use href="#i-cancelamentos"/></svg><span>Cancelamentos</span></button><button type="button" data-screen="Renovação" class="navitem" disabled title="Renovação (desligado)"><svg class="ico" aria-hidden="true"><use href="#i-renovacao"/></svg><span>Renovação</span><em>OFF</em></button></nav>
 
   <div class="user" title="Cobrança Ideal Sales V2.0.0 · ONLINE">
     <span class="user__avatar" id="avatar" aria-hidden="true">IS</span>
@@ -50,12 +50,22 @@
 <main><div class="topbar"><div class="crumbs"><button class="icon-btn menu-btn" type="button" id="openSidebar" aria-label="Abrir menu"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg></button><span>OPERAÇÕES / FINANCEIRO / <span id="crumb">DASHBOARD</span></span></div></div>
 
 <section class="screen active" data-name="Dashboard">
-  <div class="header"><div><h1>Dashboard financeiro</h1><p>Visão consolidada da carteira e dos recebimentos.</p></div>
+<div data-dash="financeiro">
+  <div class="header"><div><div class="dash-switch"><button type="button" class="dash-title" aria-haspopup="listbox" aria-expanded="false" title="Trocar de dashboard"><h1>Dashboard financeiro</h1><svg class="dash-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><ul class="dash-menu" role="listbox" aria-label="Escolher dashboard" hidden><li role="presentation"><button type="button" role="option" data-dashview="financeiro" aria-selected="true">Dashboard financeiro</button></li><li role="presentation"><button type="button" role="option" data-dashview="tentativas" aria-selected="false">Dashboard de tentativas de contato</button></li></ul></div><p>Visão consolidada da carteira e dos recebimentos.</p></div>
   <div class="btnrow"><input type="month" id="dashMonth" title="Período" aria-label="Período"><button class="primary" data-reload><svg class="ico" aria-hidden="true"><use href="#i-sincronizar"/></svg> Atualizar</button><button id="dashExport"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Exportar relatório</button></div></div>
   <div class="cards" id="dashCards"></div>
   <div class="grid2"><section class="panel"><h2>Recebimento do período</h2><p>Pago × total previsto</p><div class="meter" id="dashMeter"></div></section>
   <section class="panel"><div class="panelhead"><div><h2>Evolução financeira</h2><p id="chartSub">Todos os meses permanecem visíveis.</p></div><div class="legend"><span><i style="background:#6aafff"></i>Carteira</span><span><i style="background:#52ce9a"></i>Recebido</span><span><i style="background:#fa7b84"></i>Vencido</span></div></div><div class="chart" id="dashChart"></div></section></div>
   <section class="panel"><div class="row"><div><h2>Saúde da carteira</h2><p id="healthText"></p></div><span class="badge" id="healthBadge"></span></div></section>
+</div>
+<div data-dash="tentativas" hidden>
+  <div class="header"><div><div class="dash-switch"><button type="button" class="dash-title" aria-haspopup="listbox" aria-expanded="false" title="Trocar de dashboard"><h1>Dashboard de tentativas de contato</h1><svg class="dash-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><ul class="dash-menu" role="listbox" aria-label="Escolher dashboard" hidden><li role="presentation"><button type="button" role="option" data-dashview="financeiro" aria-selected="false">Dashboard financeiro</button></li><li role="presentation"><button type="button" role="option" data-dashview="tentativas" aria-selected="true">Dashboard de tentativas de contato</button></li></ul></div><p>Atividades registradas por canal e resultado.</p></div>
+  <div class="btnrow"><input type="date" id="tenDate" title="Dia" aria-label="Dia"><button id="tenExport"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Exportar relatório</button><button class="primary" id="tenNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Registrar tentativa</button></div></div>
+  <div class="statrow"><div class="mini-stat"><small>TELEFONE</small><strong id="tenTel">0</strong></div><div class="mini-stat"><small>WHATSAPP</small><strong id="tenWa">0</strong></div><div class="mini-stat"><small>E-MAIL</small><strong id="tenMail">0</strong></div></div>
+  <div class="contact-layout" style="margin-top:17px"><section class="panel"><h2>Tentativas por canal</h2><div class="donut" id="tenDonut"></div><div class="legend" style="justify-content:center"><span><i style="background:#52ce9a"></i>WhatsApp</span><span><i style="background:#6aafff"></i>E-mail</span><span><i style="background:#efc16e"></i>Ligação</span></div></section>
+  <section class="panel"><h2>Resultados registrados</h2><div class="bars" id="tenBars"></div></section></div>
+  <div class="panel"><h2 id="tenTitle">Registros do dia</h2><div style="overflow:auto"><table><thead><tr><th>CLIENTE</th><th>TOTAL</th><th>WHATSAPP</th><th>E-MAIL</th><th>LIGAÇÃO</th><th>RESULTADO</th><th>OBSERVAÇÃO</th></tr></thead><tbody id="tenBody"></tbody></table></div></div>
+</div>
 </section>
 
 <section class="screen" data-name="Clientes">
@@ -83,14 +93,6 @@
   </div>
 </section>
 
-<section class="screen" data-name="Tentativas">
-  <div class="header"><div><h1>Tentativas de contato</h1><p>Atividades registradas por canal e resultado.</p></div>
-  <div class="btnrow"><input type="date" id="tenDate" title="Dia" aria-label="Dia"><button id="tenExport"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Exportar relatório</button><button class="primary" id="tenNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Registrar tentativa</button></div></div>
-  <div class="statrow"><div class="mini-stat"><small>TELEFONE</small><strong id="tenTel">0</strong></div><div class="mini-stat"><small>WHATSAPP</small><strong id="tenWa">0</strong></div><div class="mini-stat"><small>E-MAIL</small><strong id="tenMail">0</strong></div></div>
-  <div class="contact-layout" style="margin-top:17px"><section class="panel"><h2>Tentativas por canal</h2><div class="donut" id="tenDonut"></div><div class="legend" style="justify-content:center"><span><i style="background:#52ce9a"></i>WhatsApp</span><span><i style="background:#6aafff"></i>E-mail</span><span><i style="background:#efc16e"></i>Ligação</span></div></section>
-  <section class="panel"><h2>Resultados registrados</h2><div class="bars" id="tenBars"></div></section></div>
-  <div class="panel"><h2 id="tenTitle">Registros do dia</h2><div style="overflow:auto"><table><thead><tr><th>CLIENTE</th><th>TOTAL</th><th>WHATSAPP</th><th>E-MAIL</th><th>LIGAÇÃO</th><th>RESULTADO</th><th>OBSERVAÇÃO</th></tr></thead><tbody id="tenBody"></tbody></table></div></div>
-</section>
 
 <section class="screen" data-name="Acordos">
   <div class="header"><div><h1>Acordos</h1><p>Negociações ofertadas e parcelas negociadas.</p></div><button class="primary" id="acoNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Ofertar acordo</button></div>

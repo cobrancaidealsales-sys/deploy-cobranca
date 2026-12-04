@@ -135,3 +135,21 @@ body.sb-collapsed .user{justify-content:center;padding-inline:0;margin-top:auto}
 }
 @media(prefers-reduced-motion:reduce){.sidebar,main,}
 @media(max-width:480px){.cards,.statrow{grid-template-columns:1fr}}
+
+/* ===== Dashboard: título com lista suspensa + exportação ===== */
+.dash-switch{position:relative;display:inline-block}
+.dash-title{display:flex;align-items:center;gap:10px;background:none;border:0;padding:4px 8px 4px 0;margin:-4px 0 0;color:inherit;cursor:pointer;border-radius:10px;text-align:left}
+.dash-title:hover{border-color:transparent}
+.dash-title h1{margin:0 0 2px}
+.dash-chevron{width:20px;height:20px;color:var(--muted);transition:transform .2s;flex-shrink:0}
+.dash-title:hover .dash-chevron{color:var(--text)}
+.dash-title[aria-expanded="true"] .dash-chevron{transform:rotate(180deg)}
+.dash-title:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.dash-switch+p{margin-top:4px}
+.dash-menu{position:absolute;left:0;top:calc(100% + 6px);z-index:60;min-width:300px;margin:0;padding:6px;list-style:none;background:#0f2038;border:1px solid #2d415b;border-radius:14px;box-shadow:0 12px 28px #0008}
+.dash-menu button{width:100%;display:block;text-align:left;border:0;border-radius:9px;background:transparent;padding:10px 12px;font-size:14px;color:#c3cfdd}
+.dash-menu button:hover,.dash-menu button:focus-visible{background:#ffffff0a;color:#fff;outline:0}
+.dash-menu button[aria-selected="true"]{background:#6aafff1f;color:#fff;font-weight:600}
+.export-pre{margin:0;background:#081322;border:1px solid var(--line);border-radius:10px;padding:16px;max-height:52vh;overflow:auto;font:12px/1.65 ui-monospace,"Cascadia Mono",Consolas,monospace;white-space:pre;color:#cfe0f3}
+kbd{display:inline-block;padding:1px 6px;border:1px solid #33496a;border-bottom-width:2px;border-radius:5px;background:#12233c;color:#dbe7f5;font:11px ui-monospace,Consolas,monospace}
+@media(prefers-reduced-motion:reduce){.dash-chevron{transition:none}}

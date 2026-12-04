@@ -136,7 +136,7 @@ const confirmDel = txt => confirm(txt + '\n\nEssa ação não pode ser desfeita.
 function go(name) {
   $$('.screen').forEach(s => s.classList.toggle('active', s.dataset.name === name));
   $$('.navitem').forEach(x => x.classList.toggle('active', x.dataset.screen === name));
-  $('#crumb').textContent = name.toUpperCase();
+  $('#crumb').textContent = name === 'Dashboard' && S.dashView === 'tentativas' ? 'DASHBOARD / TENTATIVAS' : name.toUpperCase();
   scrollTo(0, 0);
 }
 $$('[data-screen]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); if (!b.disabled) { go(b.dataset.screen); closeDrawer(); } }));
@@ -200,13 +200,22 @@ function monthStats(ym) {
   const vencido = ps.filter(p => effStatus(p) === 'vencido').reduce((s, p) => s + num(p.valor), 0);
   return { previsto, recebido, vencido };
 }
-function renderDashboard() {
-  const ym = dashMonth.value || thisMonth();
+function dashResumo(ym) {
   const end = monthEnd(ym);
   const ativos = S.clientes.filter(c => c.status === 'ativo' || c.status === 'inadimplente');
   const carteira = ativos.reduce((s, c) => s + num(c.valor_parcela), 0);
   const m = monthStats(ym);
   const vencidoAte = S.parcelas.filter(p => effStatus(p) === 'vencido' && p.vencimento <= end).reduce((s, p) => s + num(p.valor), 0);
+  const pct = m.previsto ? Math.round((m.recebido / m.previsto) * 100) : 0;
+  const jaVenceu = S.parcelas.filter(p => p.vencimento <= end && p.vencimento < today() || (p.status === 'pago' && p.vencimento <= end));
+  const base = jaVenceu.reduce((s, p) => s + num(p.valor), 0);
+  const tx = base ? (vencidoAte / base) * 100 : 0;
+  const [saude, saudeCls] = tx < 5 ? ['Carteira saudável', 'green'] : tx < 15 ? ['Carteira moderada', 'amber'] : ['Carteira crítica', 'red'];
+  return { end, ativos, carteira, m, vencidoAte, pct, base, tx, saude, saudeCls };
+}
+function renderDashboard() {
+  const ym = dashMonth.value || thisMonth();
+  const { ativos, carteira, m, vencidoAte } = dashResumo(ym);
   const cards = [
     ['#6aafff', 'Carteira mensal ativa', brl(carteira), `${ativos.length} contratos ativos`],
     ['#b3a1ed', 'Previsão de recebimento', brl(m.previsto), 'Parcelas do período'],
@@ -227,14 +236,11 @@ function renderDashboard() {
   $('#chartSub').textContent = `Ano de ${year} · valores por vencimento da parcela.`;
   $('#dashChart').innerHTML = months.map(x => `<div class="month ${x.ym === ym ? 'current' : ''}" title="${x.lbl}/${year}\nCarteira: ${brl(x.previsto)}\nRecebido: ${brl(x.recebido)}\nVencido: ${brl(x.vencido)}"><div class="barstack"><i style="height:${h(x.previsto)}px"></i><b style="height:${h(x.recebido)}px"></b><u style="height:${h(x.vencido)}px"></u></div><span>${x.lbl}</span></div>`).join('');
 
-  const jaVenceu = S.parcelas.filter(p => p.vencimento <= end && p.vencimento < today() || (p.status === 'pago' && p.vencimento <= end));
-  const base = jaVenceu.reduce((s, p) => s + num(p.valor), 0);
-  const tx = base ? (vencidoAte / base) * 100 : 0;
+  const { base, tx, saude: bt, saudeCls: bc } = dashResumo(ym);
   $('#healthText').textContent = `${tx.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% em atraso até o período (${brl(vencidoAte)} de ${brl(base)} já vencidos).`;
-  const [bt, bc] = tx < 5 ? ['Carteira saudável', 'green'] : tx < 15 ? ['Carteira moderada', 'amber'] : ['Carteira crítica', 'red'];
   const hb = $('#healthBadge'); hb.textContent = bt; hb.className = 'badge ' + bc;
 }
-$('#dashExport').onclick = () => {
+const exportDashXlsx = () => {
   const ym = dashMonth.value || thisMonth(); const year = ym.slice(0, 4);
   const rows = MESES.map((l, i) => { const s = monthStats(`${year}-${pad(i + 1)}`); return [`${l}/${year}`, s.previsto, s.recebido, s.vencido]; });
   downloadXlsx(`dashboard-${year}.xlsx`, ['Mês', 'Previsto (R$)', 'Recebido (R$)', 'Vencido (R$)'], rows).catch(fail);
@@ -572,7 +578,7 @@ function tentativaForm(cid) {
   });
 }
 $('#tenNew').onclick = () => tentativaForm();
-$('#tenExport').onclick = () => downloadXlsx(`tentativas-${$('#tenDate').value}.xlsx`, ['Data/hora', 'Cliente', 'Canal', 'Resultado', 'Observação'],
+const exportTenXlsx = () => downloadXlsx(`tentativas-${$('#tenDate').value}.xlsx`, ['Data/hora', 'Cliente', 'Canal', 'Resultado', 'Observação'],
   tenDay().map(t => [new Date(t.created_at).toLocaleString('pt-BR'), cliById(t.cliente_id).nome, L.canal[t.canal], L.resultado[t.resultado], t.observacao || ''])).catch(fail);
 
 /* ====================== ACORDOS ====================== */
@@ -733,6 +739,126 @@ function cancelForm(x) {
   };
 }
 $('#canNew').onclick = () => cancelForm();
+
+
+/* ====================== DASHBOARD: troca de painel, relatório e atalhos ====================== */
+S.dashView = (() => { try { return localStorage.getItem('cis-dash-view') === 'tentativas' ? 'tentativas' : 'financeiro'; } catch (e) { return 'financeiro'; } })();
+const dashScreen = $('[data-name="Dashboard"]');
+const dashAtivo = () => dashScreen.classList.contains('active');
+function setDashView(v) {
+  S.dashView = v;
+  $$('[data-dash]', dashScreen).forEach(el => (el.hidden = el.dataset.dash !== v));
+  $$('[data-dashview]', dashScreen).forEach(o => o.setAttribute('aria-selected', String(o.dataset.dashview === v)));
+  if (dashAtivo()) $('#crumb').textContent = v === 'tentativas' ? 'DASHBOARD / TENTATIVAS' : 'DASHBOARD';
+  try { localStorage.setItem('cis-dash-view', v); } catch (e) { }
+}
+const closeDashMenus = () => $$('.dash-switch', dashScreen).forEach(sw => { $('.dash-menu', sw).hidden = true; $('.dash-title', sw).setAttribute('aria-expanded', 'false'); });
+dashScreen.addEventListener('click', e => {
+  const title = e.target.closest('.dash-title');
+  if (title) {
+    const menu = title.nextElementSibling, open = menu.hidden;
+    closeDashMenus(); menu.hidden = !open; title.setAttribute('aria-expanded', String(open));
+    if (open) $('[aria-selected="true"]', menu)?.focus();
+    return;
+  }
+  const opt = e.target.closest('[data-dashview]');
+  if (opt) { closeDashMenus(); setDashView(opt.dataset.dashview); scrollTo(0, 0); }
+});
+document.addEventListener('click', e => { if (!e.target.closest('.dash-switch')) closeDashMenus(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDashMenus(); });
+setDashView(S.dashView);
+
+const agora = () => new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const pct1 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
+function relatorioFinanceiro() {
+  const ym = dashMonth.value || thisMonth(); const year = ym.slice(0, 4);
+  const r = dashResumo(ym);
+  const linhas = MESES.map((l, i) => { const s = monthStats(`${year}-${pad(i + 1)}`); return `${l.padEnd(5)}${brl(s.previsto).padStart(15)}${brl(s.recebido).padStart(15)}${brl(s.vencido).padStart(15)}`; });
+  return [
+    'RELATÓRIO FINANCEIRO · IDEAL SALES',
+    `Período: ${monthLabel(ym)}`,
+    `Gerado em: ${agora()}`,
+    '',
+    'RESUMO',
+    `Carteira mensal ativa: ${brl(r.carteira)} (${r.ativos.length} contratos ativos)`,
+    `Previsão de recebimento: ${brl(r.m.previsto)}`,
+    `Recebido: ${brl(r.m.recebido)} (${r.pct}% do previsto)`,
+    `Vencido até o fim do período: ${brl(r.vencidoAte)}`,
+    `Saúde da carteira: ${r.saude} · ${pct1(r.tx)} em atraso`,
+    '',
+    `EVOLUÇÃO ${year}`,
+    `${'MÊS'.padEnd(5)}${'PREVISTO'.padStart(15)}${'RECEBIDO'.padStart(15)}${'VENCIDO'.padStart(15)}`,
+    ...linhas,
+  ].join('\n');
+}
+function relatorioTentativas() {
+  const d = $('#tenDate').value || today();
+  const list = tenDay();
+  const cnt = (k, f = 'canal', l = list) => l.filter(t => t[f] === k).length;
+  const byCli = {}; for (const t of list) (byCli[t.cliente_id] ||= []).push(t);
+  const clientes = Object.entries(byCli).map(([cid, ts]) => {
+    const last = ts[ts.length - 1]; const obs = [...ts].reverse().find(t => t.observacao)?.observacao;
+    return `• ${cliById(cid).nome}: ${ts.length} tentativa(s) (WhatsApp ${cnt('whatsapp', 'canal', ts)}, E-mail ${cnt('email', 'canal', ts)}, Ligação ${cnt('ligacao', 'canal', ts)})\n  Último resultado: ${L.resultado[last.resultado]}${obs ? `\n  Observação: ${obs}` : ''}`;
+  });
+  return [
+    'RELATÓRIO DE TENTATIVAS DE CONTATO · IDEAL SALES',
+    `Dia: ${fmtDate(d)}`,
+    `Gerado em: ${agora()}`,
+    '',
+    `TOTAL: ${list.length} tentativa(s)`,
+    `Por canal: WhatsApp ${cnt('whatsapp')} · E-mail ${cnt('email')} · Ligação ${cnt('ligacao')}`,
+    `Resultados: ${Object.entries(L.resultado).map(([k, l]) => `${l} ${cnt(k, 'resultado')}`).join(' · ')}`,
+    '',
+    'REGISTROS POR CLIENTE',
+    ...(clientes.length ? clientes : ['Nenhuma tentativa registrada neste dia.']),
+  ].join('\n');
+}
+const relatorioAtual = () => (S.dashView === 'tentativas' ? relatorioTentativas() : relatorioFinanceiro());
+async function copiarTexto(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok;
+  }
+}
+async function copiarRelatorio() {
+  const ok = await copiarTexto(relatorioAtual());
+  toast(ok ? 'Relatório copiado para a área de transferência' : 'Não foi possível copiar. Selecione o texto da prévia e copie manualmente.', ok ? 'ok' : 'err');
+  return ok;
+}
+function abrirExportacao() {
+  if ($('.modal-bg')) return;
+  const ten = S.dashView === 'tentativas';
+  modal({
+    title: ten ? 'Exportar relatório · Tentativas de contato' : 'Exportar relatório · Financeiro', wide: true,
+    body: `<p class="hint" style="margin:0 0 10px">Prévia do que será copiado:</p><pre class="export-pre" tabindex="0">${esc(relatorioAtual())}</pre>
+      <p class="hint">Atalhos no Dashboard: <kbd>Ctrl</kbd> + <kbd>A</kbd> abre esta janela · <kbd>Ctrl</kbd> + <kbd>C</kbd> copia o relatório.</p>`,
+    actions: [
+      { label: 'Baixar planilha (XLSX)', left: true, onClick: () => { (ten ? exportTenXlsx : exportDashXlsx)(); return false; } },
+      { label: 'Fechar' },
+      { label: 'Copiar relatório', primary: true, onClick: async () => { await copiarRelatorio(); return false; } },
+    ],
+  });
+}
+$('#dashExport').onclick = abrirExportacao;
+$('#tenExport').onclick = abrirExportacao;
+
+// Atalhos escondidos do Dashboard: Ctrl+A abre a exportação, Ctrl+C copia o relatório
+document.addEventListener('keydown', e => {
+  if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || !dashAtivo() || !$('#app') || $('#app').hidden) return;
+  const k = e.key.toLowerCase(); if (k !== 'a' && k !== 'c') return;
+  const t = e.target;
+  if (t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return; // campos de texto mantêm o comportamento normal
+  if (k === 'a') {
+    const pre = $('.modal-bg .export-pre');
+    if (pre) { e.preventDefault(); const r = document.createRange(); r.selectNodeContents(pre); getSelection().removeAllRanges(); getSelection().addRange(r); return; } // na exportação, seleciona só a prévia
+    if ($('.modal-bg')) return; // em outras janelas, Ctrl+A funciona normalmente
+    e.preventDefault(); abrirExportacao();
+  } else {
+    if (String(getSelection()).trim()) return; // com texto selecionado, Ctrl+C copia a seleção normalmente
+    e.preventDefault(); copiarRelatorio();
+  }
+});
 
 /* ====================== render geral ====================== */
 function renderAll() {
