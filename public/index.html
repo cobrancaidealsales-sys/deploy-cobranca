@@ -56,7 +56,7 @@
   <div class="vc-top">
     <div>
       <div class="vc-crumb is-mono"><span id="vcCode">IS/FIN-0000</span><span>·</span><span class="vc-live"><i></i>AO VIVO</span></div>
-      <div class="dash-switch"><button type="button" class="dash-title" aria-haspopup="listbox" aria-expanded="false" title="Trocar de dashboard"><h1>Visão da carteira</h1><svg class="dash-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><ul class="dash-menu" role="listbox" aria-label="Escolher dashboard" hidden><li role="presentation"><button type="button" role="option" data-dashview="financeiro" aria-selected="true">Visão da carteira</button></li><li role="presentation"><button type="button" role="option" data-dashview="tentativas" aria-selected="false">Dashboard de tentativas de contato</button></li></ul></div>
+      <div class="dash-switch"><button type="button" class="dash-title" aria-haspopup="listbox" aria-expanded="false" title="Trocar de dashboard"><h1>Visão da carteira</h1><svg class="dash-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><ul class="dash-menu" role="listbox" aria-label="Escolher dashboard" hidden><li role="presentation"><button type="button" role="option" data-dashview="financeiro" aria-selected="true">Visão da carteira</button></li><li role="presentation"><button type="button" role="option" data-dashview="tentativas" aria-selected="false">Tentativas de contato</button></li></ul></div>
     </div>
     <div class="vc-actions">
       <div class="vc-per" role="group" aria-label="Período">
@@ -71,13 +71,23 @@
   </div>
   <div id="vcBody"></div>
 </div>
-<div data-dash="tentativas" hidden>
-  <div class="header"><div><div class="dash-switch"><button type="button" class="dash-title" aria-haspopup="listbox" aria-expanded="false" title="Trocar de dashboard"><h1>Dashboard de tentativas de contato</h1><svg class="dash-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><ul class="dash-menu" role="listbox" aria-label="Escolher dashboard" hidden><li role="presentation"><button type="button" role="option" data-dashview="financeiro" aria-selected="false">Dashboard financeiro</button></li><li role="presentation"><button type="button" role="option" data-dashview="tentativas" aria-selected="true">Dashboard de tentativas de contato</button></li></ul></div><p>Atividades registradas por canal e resultado.</p></div>
-  <div class="btnrow"><input type="date" id="tenDate" title="Dia" aria-label="Dia"><button id="tenExport"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Exportar relatório</button><button class="primary" id="tenNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg> Registrar tentativa</button></div></div>
-  <div class="statrow"><div class="mini-stat"><small>TELEFONE</small><strong id="tenTel">0</strong></div><div class="mini-stat"><small>WHATSAPP</small><strong id="tenWa">0</strong></div><div class="mini-stat"><small>E-MAIL</small><strong id="tenMail">0</strong></div></div>
-  <div class="contact-layout" style="margin-top:17px"><section class="panel"><h2>Tentativas por canal</h2><div class="donut" id="tenDonut"></div><div class="legend" style="justify-content:center"><span><i style="background:#52ce9a"></i>WhatsApp</span><span><i style="background:#6aafff"></i>E-mail</span><span><i style="background:#efc16e"></i>Ligação</span></div></section>
-  <section class="panel"><h2>Resultados registrados</h2><div class="bars" id="tenBars"></div></section></div>
-  <div class="panel"><h2 id="tenTitle">Registros do dia</h2><div style="overflow:auto"><table><thead><tr><th>CLIENTE</th><th>TOTAL</th><th>WHATSAPP</th><th>E-MAIL</th><th>LIGAÇÃO</th><th>RESULTADO</th><th>OBSERVAÇÃO</th></tr></thead><tbody id="tenBody"></tbody></table></div></div>
+<div data-dash="tentativas" class="vc tc" hidden>
+  <div class="vc-top">
+    <div>
+      <div class="vc-crumb is-mono"><span id="tcCode">IS/CTT-0000</span><span id="tcLive" class="tc-live-wrap"><span>·</span><span class="vc-live"><i></i>AO VIVO</span></span></div>
+      <div class="dash-switch"><button type="button" class="dash-title" aria-haspopup="listbox" aria-expanded="false" title="Trocar de dashboard"><h1>Tentativas de contato</h1><svg class="dash-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><ul class="dash-menu" role="listbox" aria-label="Escolher dashboard" hidden><li role="presentation"><button type="button" role="option" data-dashview="financeiro" aria-selected="false">Dashboard financeiro</button></li><li role="presentation"><button type="button" role="option" data-dashview="tentativas" aria-selected="true">Tentativas de contato</button></li></ul></div>
+    </div>
+    <div class="vc-actions">
+      <div class="vc-per" role="group" aria-label="Período das tentativas">
+        <button type="button" data-tper="hoje" class="on">HOJE</button>
+        <button type="button" data-tper="7d">7 DIAS</button>
+        <button type="button" data-tper="mes">MÊS</button>
+      </div>
+      <button class="vc-btn" id="tenExport" title="Exportar relatório (Ctrl + A)"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>Exportar</span></button>
+      <button class="vc-btn primary" id="tenNew"><svg class="ico" aria-hidden="true"><use href="#i-adicionar"/></svg><span>Registrar tentativa</span></button>
+    </div>
+  </div>
+  <div id="tcBody"></div>
 </div>
 </section>
 

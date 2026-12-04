@@ -93,7 +93,7 @@ async function loadAll() {
 }
 async function refresh(msg) {
   try { await loadAll(); S.loaded = true; S.loadError = null; renderAll(); if (msg) toast(msg, 'ok'); }
-  catch (e) { fail(e); if (!S.loaded) { S.loadError = e?.message || String(e); renderDashboard(); } }
+  catch (e) { fail(e); if (!S.loaded) { S.loadError = e?.message || String(e); renderDashboard(); renderTentativas(); } }
 }
 async function run(promise, okMsg) {
   const { error } = await promise;
@@ -759,64 +759,254 @@ $('#cobNew').onclick = () => parcelaForm();
 $('#cobExport').onclick = () => downloadXlsx(`cobrancas-${$('#cobMonth').value || 'todas'}.xlsx`, ['Cliente', 'CNPJ', 'Contrato', 'Parcela', 'Vencimento', 'Valor (R$)', 'Status', 'Pago em'],
   cobFiltered().map(p => { const c = cliById(p.cliente_id); return [c.nome, c.cnpj || '', c.contrato || '', `${p.numero}${p.total ? '/' + p.total : ''}`, fmtDate(p.vencimento), num(p.valor), L.parc[effStatus(p)][0], p.pago_em ? fmtDate(p.pago_em) : '']; })).catch(fail);
 
-/* ====================== TENTATIVAS ====================== */
-$('#tenDate').value = today();
-$('#tenDate').onchange = () => renderTentativas();
-const tenDay = () => { const d = $('#tenDate').value || today(); return S.tentativas.filter(t => isoDate(new Date(t.created_at)) === d); };
-function renderTentativas() {
-  const d = $('#tenDate').value || today();
-  const list = tenDay();
-  const cnt = k => list.filter(t => t.canal === k).length;
-  const wa = cnt('whatsapp'), em = cnt('email'), li = cnt('ligacao'), tot = list.length;
-  $('#tenTel').textContent = li; $('#tenWa').textContent = wa; $('#tenMail').textContent = em;
-  const a = tot ? (wa / tot) * 100 : 0, b = tot ? a + (em / tot) * 100 : 0;
-  $('#tenDonut').style.background = tot ? `conic-gradient(var(--green) 0 ${a}%,var(--blue) ${a}% ${b}%,var(--amber) ${b}%)` : 'var(--panel2)';
-  const res = Object.entries(L.resultado).map(([k, l]) => [l, list.filter(t => t.resultado === k).length]);
-  const max = Math.max(1, ...res.map(r => r[1]));
-  $('#tenBars').innerHTML = res.map(([l, n]) => `<div class="hbar"><span>${l}</span><i style="width:${(n / max) * 100}%"></i><b>${n}</b></div>`).join('');
-  $('#tenTitle').textContent = d === today() ? 'Registros do dia' : `Registros de ${fmtDate(d)}`;
-  const byCli = {};
-  for (const t of list) (byCli[t.cliente_id] ||= []).push(t);
-  const rows = Object.entries(byCli);
-  $('#tenBody').innerHTML = rows.length ? rows.map(([cid, ts]) => {
-    const last = ts[ts.length - 1]; const obs = [...ts].reverse().find(t => t.observacao)?.observacao;
-    return `<tr class="clickable" data-cid="${cid}"><td>${esc(cliById(cid).nome)}</td><td>${ts.length}</td><td>${ts.filter(t => t.canal === 'whatsapp').length}</td><td>${ts.filter(t => t.canal === 'email').length}</td><td>${ts.filter(t => t.canal === 'ligacao').length}</td><td>${esc(L.resultado[last.resultado])}</td><td><button class="action" title="${esc(obs || 'Ver registros')}">${ico('observacao')}${obs ? ' ' + esc(obs.length > 28 ? obs.slice(0, 28) + '…' : obs) : ''}</button></td></tr>`;
-  }).join('') : `<tr><td colspan="7" class="empty">Nenhuma tentativa registrada neste dia.</td></tr>`;
+/* ====================== TENTATIVAS DE CONTATO (dashboard 03A) ====================== */
+// Cores fixas desta tela (iguais em todos os blocos)
+const CANAIS = [
+  { k: 'ligacao', l: 'TELEFONE', n: 'Telefone', c: '#6F9FFF', ic: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>' },
+  { k: 'whatsapp', l: 'WHATSAPP', n: 'WhatsApp', c: '#3DDC97', ic: '<path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z"/><path d="M9 10c0 3 2 5 5 5l1-1.5-2-1-1 1c-1-.5-1.5-1-2-2l1-1-1-2z"/>' },
+  { k: 'email', l: 'E-MAIL', n: 'E-mail', c: '#A28BFF', ic: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>' },
+];
+const RESULTADOS = [
+  { k: 'sem_resposta', l: 'Sem resposta', curto: 'SEM RESP.', c: '#FF6B7A' },
+  { k: 'falou_com_cliente', l: 'Falou com cliente', curto: 'FALOU', c: '#6F9FFF' },
+  { k: 'promessa_pagamento', l: 'Promessa de pagamento', curto: 'PROMESSA', c: '#4ADEDE' },
+  { k: 'retornar_depois', l: 'Retornar depois', curto: 'RETORNAR', c: '#F5C451' },
+];
+const canalDe = k => CANAIS.find(c => c.k === k) || CANAIS[0];
+const resDe = k => RESULTADOS.find(r => r.k === k) || RESULTADOS[0];
+const HORA_INI = 8, HORA_FIM = 18; // horário de operação da curva por hora
+const hhmm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dia = t => isoDate(new Date(t.created_at));
+const pctOuTraco = (a, b) => (b ? pctBR((a / b) * 100) : '—');
+const alfa = (hex, a) => hex + Math.round(Math.min(1, a) * 255).toString(16).padStart(2, '0');
+
+S.tc = { per: 'hoje', fCanal: 'all', fRes: 'all', q: '', limite: 50 };
+function tcPeriodo() {
+  const hj = today(), agora = new Date();
+  if (S.tc.per === '7d') { const ini = isoDate(new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - 6)); return { ini, fim: hj, txt: 'dos últimos 7 dias', titulo: 'Registros dos últimos 7 dias', vazio: 'Nenhuma tentativa registrada nos últimos 7 dias.', ant: { ini: isoDate(new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - 13)), fim: isoDate(new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - 7)) }, antTxt: 'vs 7 dias anteriores' }; }
+  if (S.tc.per === 'mes') { const ym = thisMonth(), antYm = shiftMonth(ym, -1); const diaAnt = Math.min(agora.getDate(), +monthEnd(antYm).slice(8)); return { ini: ym + '-01', fim: hj, txt: 'do mês', titulo: 'Registros do mês', vazio: 'Nenhuma tentativa registrada neste mês.', ant: { ini: antYm + '-01', fim: `${antYm}-${pad(diaAnt)}` }, antTxt: 'vs mesmo período do mês passado' }; }
+  return { ini: hj, fim: hj, txt: 'de hoje', titulo: 'Registros do dia', vazio: 'Nenhuma tentativa registrada hoje.', ant: { ini: ontem(), fim: ontem(), ateHora: hhmm(agora) }, antTxt: 'vs mesmo horário de ontem' };
 }
-$('#tenBody').addEventListener('click', e => {
-  const tr = e.target.closest('tr[data-cid]'); if (!tr) return;
-  const ts = tenDay().filter(t => t.cliente_id === tr.dataset.cid);
-  const bg = modal({
-    title: 'Tentativas · ' + cliById(tr.dataset.cid).nome, wide: true,
-    body: `<table><thead><tr><th>HORA</th><th>CANAL</th><th>RESULTADO</th><th>OBSERVAÇÃO</th><th></th></tr></thead><tbody>${ts.map(t => `<tr><td>${new Date(t.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</td><td>${L.canal[t.canal]}</td><td>${L.resultado[t.resultado]}</td><td>${esc(t.observacao || '—')}</td><td><button class="action" data-tdel="${t.id}" title="Excluir">${ico('excluir')}</button></td></tr>`).join('')}</tbody></table>`,
-    actions: [{ label: 'Nova tentativa', onClick: () => { tentativaForm(tr.dataset.cid); } }, { label: 'Fechar', primary: true }],
+const naJanela = (t, j) => { const d = dia(t); if (d < j.ini || d > j.fim) return false; return !j.ateHora || hhmm(new Date(t.created_at)) <= j.ateHora; };
+
+function calcTentativas() {
+  const per = tcPeriodo();
+  const lista = S.tentativas.filter(t => naJanela(t, per)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const anterior = S.tentativas.filter(t => naJanela(t, per.ant));
+  const contato = l => l.filter(t => t.resultado === 'falou_com_cliente' || t.resultado === 'promessa_pagamento').length;
+  // série: por hora (HOJE) ou por dia (7 DIAS / MÊS)
+  let rotulos, chave;
+  if (S.tc.per === 'hoje') {
+    // horário de operação, ampliado se houver registros fora dele
+    const horas = lista.map(t => new Date(t.created_at).getHours());
+    const hIni = Math.min(HORA_INI, ...horas), hFim = Math.max(HORA_FIM, ...horas);
+    rotulos = Array.from({ length: hFim - hIni + 1 }, (_, i) => hIni + i); chave = t => new Date(t.created_at).getHours();
+  }
+  else {
+    rotulos = [];
+    for (let d = per.ini; d <= per.fim; d = isoDate(new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8) + 1))) rotulos.push(d);
+    chave = dia;
+  }
+  const serie = l => rotulos.map(r => l.filter(t => chave(t) === r).length);
+  const variacao = (a, b) => (b ? ((a - b) / b) * 100 : null);
+  const porCanal = CANAIS.map(c => {
+    const l = lista.filter(t => t.canal === c.k), la = anterior.filter(t => t.canal === c.k);
+    const res = Object.fromEntries(RESULTADOS.map(r => [r.k, l.filter(t => t.resultado === r.k).length]));
+    return { ...c, total: l.length, res, contato: contato(l), promessas: res.promessa_pagamento, serie: serie(l), variacao: variacao(l.length, la.length) };
   });
-  bg.addEventListener('click', ev => {
-    const d = ev.target.closest('[data-tdel]');
-    if (d && confirmDel('Excluir esta tentativa?')) { bg.remove(); run(sb.from('tentativas').delete().eq('id', d.dataset.tdel), 'Tentativa excluída'); }
-  });
+  const porRes = RESULTADOS.map(r => ({ ...r, total: lista.filter(t => t.resultado === r.k).length }));
+  const clientes = new Set(lista.map(t => t.cliente_id)).size;
+  return {
+    per, lista, total: lista.length, porCanal, porRes, clientes,
+    contato: contato(lista), serieTotal: serie(lista), variacaoTotal: variacao(lista.length, anterior.length),
+    prometido: lista.filter(t => t.resultado === 'promessa_pagamento').reduce((s, t) => s + num(t.valor_prometido), 0),
+  };
+}
+
+function chipVar(v, txt) {
+  if (v == null) return `<span class="is-chip is-chip--nt" title="Sem base de comparação ${txt}">SEM BASE</span>`;
+  if (Math.abs(v) < 0.5) return `<span class="is-chip is-chip--nt" title="${txt}">= 0%</span>`;
+  return `<span class="is-chip is-chip--${v > 0 ? 'up' : 'dn'}" title="${txt}">${v > 0 ? '▲' : '▼'} ${Math.round(Math.abs(v))}%</span>`;
+}
+const icoCanal = (d, c) => `<span class="tc-ic" style="color:${c};background:${alfa(c, .1)};border-color:${alfa(c, .33)}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg></span>`;
+
+function renderTentativas() {
+  const body = $('#tcBody'); if (!body) return;
+  const per = tcPeriodo(), hj = new Date();
+  $('#tcCode').textContent = `IS/CTT-${pad(hj.getDate())}${pad(hj.getMonth() + 1)}`;
+  $('#tcLive').hidden = S.tc.per !== 'hoje';
+  $$('[data-tper]').forEach(b => b.classList.toggle('on', b.dataset.tper === S.tc.per));
+
+  if (S.loadError) {
+    body.innerHTML = `<section class="is-card vc-state"><span class="is-mono">ERRO DE CARGA</span><h2>Não foi possível carregar as tentativas</h2><p>${esc(S.loadError)}</p><button class="vc-btn primary" id="tcRetry">${ico('sincronizar')}<span>Tentar de novo</span></button></section>`;
+    $('#tcRetry').onclick = async () => { S.loadError = null; S.loaded = false; renderTentativas(); await refresh(); };
+    return;
+  }
+  if (!S.loaded) {
+    const sk = '<div class="vc-sk" style="width:50%"></div><div class="vc-sk big"></div><div class="vc-sk" style="height:36px"></div><div class="vc-sk" style="width:70%"></div>';
+    body.innerHTML = `<section class="vc-kpis">${CANAIS.concat([{ l: 'TOTAL' }]).map(c => `<article class="is-card vc-k" aria-busy="true"><span class="is-mono">${c.l}</span>${sk}</article>`).join('')}</section>
+      <div class="tc-row"><section class="is-card" aria-busy="true"><div class="vc-sk" style="height:220px"></div></section><section class="is-card" aria-busy="true"><div class="vc-sk" style="height:220px"></div></section></div>
+      <section class="is-card" aria-busy="true">${'<div class="vc-sk" style="height:20px;margin:12px 0"></div>'.repeat(6)}</section>`;
+    return;
+  }
+
+  const d = calcTentativas();
+  S.tcData = d;
+  const T = d.total;
+  // KPIs
+  const kpis = d.porCanal.map((c, i) => `
+    <article class="is-card vc-k tc-k">
+      <div class="h"><span class="t">${icoCanal(c.ic, c.c)}${c.l}</span>${chipVar(c.variacao, per.antTxt)}</div>
+      <div class="tc-vrow"><span class="v">${c.total}</span><span>tentativas</span></div>
+      ${sparkSVG(c.serie, c.c, 'tsp' + i)}
+      <div class="tc-kf"><div><span class="is-mono">TAXA DE CONTATO</span><b>${pctOuTraco(c.contato, c.total)}</b></div><div><span class="is-mono">PROMESSAS</span><b>${c.promessas}</b></div></div>
+    </article>`).join('') + `
+    <article class="is-card vc-k tc-k">
+      <div class="h"><span class="t">${icoCanal('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>', '#DCE5F7')}TOTAL</span>${chipVar(d.variacaoTotal, per.antTxt)}</div>
+      <div class="tc-vrow"><span class="v">${T}</span><span>tentativas</span></div>
+      ${sparkSVG(d.serieTotal, '#DCE5F7', 'tsp3')}
+      <div class="tc-kf"><div><span class="is-mono">TAXA DE CONTATO</span><b>${pctOuTraco(d.contato, T)}</b></div><div><span class="is-mono">POR CLIENTE</span><b>${d.clientes ? (T / d.clientes).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—'}</b></div></div>
+    </article>`;
+
+  // Rosca de canais
+  const C = 2 * Math.PI * 15.9; let off = 0;
+  const donut = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="#0A1229" stroke-width="4.5"/><circle cx="21" cy="21" r="19.6" fill="none" stroke="#24305A" stroke-width=".3" stroke-dasharray=".6 1.4"/>` +
+    (T ? d.porCanal.filter(c => c.total).map(c => { const len = (c.total / T) * C; const s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${c.c}" stroke-width="4.5" stroke-dasharray="${Math.max(len - 0.7, 0)} ${C}" stroke-dashoffset="${-off}"/>`; off += len; return s; }).join('') : '');
+  const comTent = d.porCanal.filter(c => c.total);
+  const ord = comTent.slice().sort((a, b) => b.contato / b.total - a.contato / a.total);
+  const best = ord[0], worst = ord.length > 1 ? ord[ord.length - 1] : null;
+  const frase = !best ? `Sem tentativas ${per.txt} para comparar os canais.`
+    : `Melhor taxa de contato ${per.txt}: <b>${best.n}</b>, com ${pctBR((best.contato / best.total) * 100)} das tentativas virando conversa ou promessa.` +
+      (worst && worst.k !== best.k ? ` ${worst.n} fica em ${pctBR((worst.contato / worst.total) * 100)}.` : '');
+
+  // Registros (filtros)
+  const f = S.tc, q = norm(f.q);
+  const filtrados = d.lista.filter(t => (f.fCanal === 'all' || t.canal === f.fCanal) && (f.fRes === 'all' || t.resultado === f.fRes) && (!q || norm(cliById(t.cliente_id).nome + ' ' + (t.operador || '')).includes(q)));
+  const visiveis = filtrados.slice(0, f.limite);
+  const fmtHora = t => { const dt = new Date(t.created_at); return S.tc.per === 'hoje' ? hhmm(dt) : `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)} ${hhmm(dt)}`; };
+  const linhas = visiveis.map(t => {
+    const c = canalDe(t.canal), r = resDe(t.resultado);
+    return `<tr data-tid="${t.id}" tabindex="0"><td class="hr">${fmtHora(t)}</td><td class="cli"><a href="#" data-cli="${t.cliente_id}">${esc(cliById(t.cliente_id).nome)}</a></td><td class="cnl"><span class="tc-cn" style="color:${c.c}"><i style="background:${c.c}"></i>${c.l}</span></td><td class="op">${esc(t.operador || '—')}</td><td class="rsl"><span class="tc-rs" style="color:${r.c};border-color:${alfa(r.c, .33)};background:${alfa(r.c, .08)}">${r.l}</span></td><td class="nt2">${esc(t.observacao || '')}</td><td class="val">${t.resultado === 'promessa_pagamento' && num(t.valor_prometido) ? brl0(t.valor_prometido) : ''}</td></tr>`;
+  }).join('');
+
+  body.innerHTML = `
+  <section class="vc-kpis">${kpis}</section>
+  <div class="tc-row">
+    <section class="is-card" aria-labelledby="h-canal">
+      <div class="ch"><div><span class="is-mono">MOD/02 · CANAIS</span><h2 id="h-canal">Tentativas por canal (%)</h2><p>Divisão das tentativas ${per.txt}</p></div></div>
+      <div class="tc-mix">
+        <div class="vc-donut tc-donut"><svg viewBox="0 0 42 42" aria-hidden="true">${donut}</svg><div class="c"><b>${T}</b><span class="is-mono">TENTATIVAS</span></div></div>
+        <div class="tc-leg">${d.porCanal.map(c => `<div class="li"><div class="a"><i style="background:${c.c};box-shadow:0 0 8px ${c.c}"></i><span>${c.n}</span><b>${T ? pctBR((c.total / T) * 100) : '—'}</b><span class="n">${c.total}</span></div><div class="track"><i style="background:${c.c}" data-w="${T ? (c.total / T) * 100 : 0}"></i></div></div>`).join('')}</div>
+      </div>
+      <div class="tc-best">${frase}</div>
+    </section>
+    <section class="is-card" aria-labelledby="h-res">
+      <div class="ch"><div><span class="is-mono">MOD/03 · DESFECHOS</span><h2 id="h-res">Resultados registrados</h2><p>Como terminou cada tentativa, no total e por canal</p></div><span class="is-chip is-chip--up">${brl0(d.prometido)} PROMETIDOS</span></div>
+      <div class="tc-res">${d.porRes.map(r => `<button type="button" class="tc-r ${f.fRes === r.k && f.fCanal === 'all' ? 'on' : ''}" style="--c:${r.c}" data-fres="${r.k}" title="Filtrar os registros por ${r.l}"><span class="tl">${r.l}</span><strong>${r.total}</strong><em>${T ? pctBR((r.total / T) * 100) : '—'} das tentativas</em></button>`).join('')}</div>
+      <div class="tc-stack" role="img" aria-label="${d.porRes.map(r => `${r.l}: ${r.total}`).join(', ')}">${d.porRes.map(r => `<i style="width:0;background:${r.c}" data-w="${T ? (r.total / T) * 100 : 0}" title="${r.l}"></i>`).join('')}</div>
+      <div class="tc-tbl"><table class="tc-mx"><thead><tr><th>CANAL</th>${RESULTADOS.map(r => `<th title="${r.l}"><abbr title="${r.l}">${r.curto}</abbr></th>`).join('')}</tr></thead><tbody>${d.porCanal.map(c => `<tr><td>${c.n}</td>${RESULTADOS.map(r => { const v = c.res[r.k], p = c.total ? v / c.total : 0; return `<td><button type="button" data-fres="${r.k}" data-fcanal="${c.k}" class="${f.fRes === r.k && f.fCanal === c.k ? 'on' : ''}" style="background:${alfa(r.c, 0.08 + p * 0.5)}" title="${c.n} · ${r.l}: filtrar registros">${v}<small>${c.total ? Math.round(p * 100) + '%' : '—'}</small></button></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    </section>
+  </div>
+  <section class="is-card" aria-labelledby="h-log">
+    <div class="tc-logh"><div><span class="is-mono">MOD/04 · LOG</span><h2 id="h-log">${per.titulo}</h2></div><span class="is-mono">${filtrados.length} DE ${T} REGISTROS</span></div>
+    <div class="tc-filters">
+      <label class="tc-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="tcQ" type="search" placeholder="Buscar cliente ou operador" aria-label="Buscar cliente ou operador" value="${esc(f.q)}"></label>
+      <div class="vc-per tc-seg" role="group" aria-label="Filtrar por canal">${[['all', 'TODOS', null]].concat(CANAIS.map(c => [c.k, c.l, c.c])).map(([k, l, c]) => `<button type="button" data-fc="${k}" class="${f.fCanal === k ? 'on' : ''}">${c ? `<i style="background:${c}"></i>` : ''}${l}</button>`).join('')}</div>
+      <select id="tcRes" aria-label="Filtrar por resultado"><option value="all">TODOS OS RESULTADOS</option>${RESULTADOS.map(r => `<option value="${r.k}" ${f.fRes === r.k ? 'selected' : ''}>${r.l.toUpperCase()}</option>`).join('')}</select>
+      ${f.fCanal !== 'all' || f.fRes !== 'all' || f.q ? '<button type="button" class="vc-btn" id="tcLimpar">LIMPAR FILTROS</button>' : ''}
+    </div>
+    <div class="tc-tbl"><table class="tc-log"><thead><tr><th>HORA</th><th>CLIENTE</th><th>CANAL</th><th>OPERADOR</th><th>RESULTADO</th><th>OBSERVAÇÃO</th><th style="text-align:right">PROMETIDO</th></tr></thead>
+      <tbody>${linhas || `<tr><td colspan="7" class="empty">${T ? 'Nenhum registro com esses filtros.' : per.vazio}</td></tr>`}</tbody></table></div>
+    ${filtrados.length > visiveis.length ? `<div class="tc-more"><button type="button" class="vc-btn" id="tcMais">CARREGAR MAIS (${filtrados.length - visiveis.length})</button></div>` : ''}
+  </section>`;
+
+  requestAnimationFrame(() => requestAnimationFrame(() => $$('#tcBody [data-w]').forEach(i => (i.style.width = i.dataset.w + '%'))));
+  const qInput = $('#tcQ');
+  if (S.tc.focoBusca) { qInput.focus(); qInput.setSelectionRange(qInput.value.length, qInput.value.length); S.tc.focoBusca = false; }
+}
+
+// Eventos do painel (delegados: o conteúdo é redesenhado a cada mudança)
+$$('[data-tper]').forEach(b => b.addEventListener('click', () => { S.tc.per = b.dataset.tper; S.tc.limite = 50; renderTentativas(); agendarAoVivo(); }));
+const tcBody = $('#tcBody');
+tcBody.addEventListener('click', e => {
+  const cli = e.target.closest('[data-cli]');
+  if (cli) { e.preventDefault(); S.selCliente = cli.dataset.cli; go('Clientes'); renderClientes(); $('#cliDetail').scrollIntoView({ block: 'nearest' }); return; }
+  const fr = e.target.closest('[data-fres]');
+  if (fr) {
+    const k = fr.dataset.fres, c = fr.dataset.fcanal || 'all';
+    const mesmo = S.tc.fRes === k && S.tc.fCanal === c;
+    S.tc.fRes = mesmo ? 'all' : k; S.tc.fCanal = mesmo ? 'all' : c; S.tc.limite = 50;
+    renderTentativas(); $('#h-log').scrollIntoView({ behavior: 'smooth', block: 'start' }); return;
+  }
+  const fc = e.target.closest('[data-fc]'); if (fc) { S.tc.fCanal = fc.dataset.fc; S.tc.limite = 50; return renderTentativas(); }
+  if (e.target.closest('#tcLimpar')) { Object.assign(S.tc, { fCanal: 'all', fRes: 'all', q: '', limite: 50 }); return renderTentativas(); }
+  if (e.target.closest('#tcMais')) { S.tc.limite += 50; return renderTentativas(); }
+  const tr = e.target.closest('tr[data-tid]'); if (tr) tentativaDetalhe(tr.dataset.tid);
 });
-function tentativaForm(cid) {
+tcBody.addEventListener('keydown', e => { const tr = e.target.closest('tr[data-tid]'); if (tr && e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tentativaDetalhe(tr.dataset.tid); } });
+tcBody.addEventListener('change', e => { if (e.target.id === 'tcRes') { S.tc.fRes = e.target.value; S.tc.limite = 50; renderTentativas(); } });
+tcBody.addEventListener('input', e => { if (e.target.id === 'tcQ') { S.tc.q = e.target.value; S.tc.limite = 50; S.tc.focoBusca = true; renderTentativas(); } });
+
+function tentativaDetalhe(id) {
+  const t = S.tentativas.find(x => x.id === id); if (!t) return;
+  const c = canalDe(t.canal), r = resDe(t.resultado);
   modal({
+    title: 'Tentativa · ' + cliById(t.cliente_id).nome,
+    body: `<div class="kv"><div><small>DATA E HORA</small><b>${new Date(t.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></div><div><small>CANAL</small><b style="color:${c.c}">${c.n}</b></div><div><small>OPERADOR</small><b>${esc(t.operador || '—')}</b></div></div>
+      <div class="kv"><div><small>RESULTADO</small><b style="color:${r.c}">${r.l}</b></div><div><small>PROMETIDO</small><b>${t.resultado === 'promessa_pagamento' && num(t.valor_prometido) ? brl(t.valor_prometido) : '—'}</b></div><div><small>CLIENTE</small><b>${esc(cliById(t.cliente_id).nome)}</b></div></div>
+      <p class="hint" style="white-space:pre-wrap">${esc(t.observacao || 'Sem observação.')}</p>`,
+    actions: [
+      { label: 'Excluir', danger: true, left: true, onClick: () => confirmDel('Excluir esta tentativa?') ? run(sb.from('tentativas').delete().eq('id', t.id), 'Tentativa excluída') : false },
+      { label: 'Nova tentativa para este cliente', onClick: () => { setTimeout(() => tentativaForm(t.cliente_id), 0); } },
+      { label: 'Fechar', primary: true },
+    ],
+  });
+}
+
+// "AO VIVO": em HOJE, recarrega as tentativas a cada 60s enquanto o painel está aberto e a aba visível
+let aoVivoTimer = null;
+function agendarAoVivo() {
+  clearInterval(aoVivoTimer);
+  if (S.tc.per !== 'hoje') return;
+  aoVivoTimer = setInterval(async () => {
+    if (document.hidden || !dashAtivo() || S.dashView !== 'tentativas' || !S.loaded || $('.modal-bg')) return;
+    try { S.tentativas = await fetchAll('tentativas', '*', 'created_at'); renderTentativas(); } catch (e) { console.warn('Atualização automática falhou', e); }
+  }, 60000);
+}
+
+const OPERADOR_KEY = 'cis-operador';
+function tentativaForm(cid) {
+  const operadores = [...new Set(S.tentativas.map(t => t.operador).filter(Boolean))].sort();
+  let ultimo = ''; try { ultimo = localStorage.getItem(OPERADOR_KEY) || ''; } catch (e) { }
+  const bg = modal({
     title: 'Registrar tentativa de contato',
     body: `<form class="formgrid">
       <label class="field full">CLIENTE *<select name="cliente_id" required>${clienteOptions(cid)}</select></label>
-      <label class="field">CANAL<select name="canal">${opts(L.canal, 'whatsapp')}</select></label>
-      <label class="field">RESULTADO<select name="resultado">${opts(L.resultado, 'sem_resposta')}</select></label>
+      <label class="field">CANAL<select name="canal">${CANAIS.map(c => `<option value="${c.k}" ${c.k === 'whatsapp' ? 'selected' : ''}>${c.n}</option>`).join('')}</select></label>
+      <label class="field">RESULTADO<select name="resultado">${RESULTADOS.map(r => `<option value="${r.k}">${r.l}</option>`).join('')}</select></label>
+      <label class="field">OPERADOR<input name="operador" list="listaOperadores" value="${esc(ultimo)}" placeholder="Quem fez o contato" maxlength="80"><datalist id="listaOperadores">${operadores.map(o => `<option value="${esc(o)}">`).join('')}</datalist></label>
+      <label class="field" id="campoValor" hidden>VALOR PROMETIDO (R$)<input name="valor_prometido" type="number" step="0.01" min="0"></label>
       <label class="field full">OBSERVAÇÃO<textarea name="observacao"></textarea></label></form>`,
     actions: [{ label: 'Cancelar' }, {
       label: 'Registrar', primary: true, onClick: async root => {
         if (!required(root)) return false;
         const f = formData(root);
-        $('#tenDate').value = today();
-        return run(sb.from('tentativas').insert({ cliente_id: f.cliente_id, canal: f.canal, resultado: f.resultado, observacao: f.observacao.trim() || null }), 'Tentativa registrada');
+        const operador = f.operador.trim() || null;
+        try { if (operador) localStorage.setItem(OPERADOR_KEY, operador); } catch (e) { }
+        const promessa = f.resultado === 'promessa_pagamento';
+        return run(sb.from('tentativas').insert({ cliente_id: f.cliente_id, canal: f.canal, resultado: f.resultado, operador, valor_prometido: promessa && f.valor_prometido ? parseMoney(f.valor_prometido) : null, observacao: f.observacao.trim() || null }), 'Tentativa registrada');
       }
     }]
   });
+  const sel = $('select[name="resultado"]', bg), campo = $('#campoValor', bg);
+  sel.onchange = () => { campo.hidden = sel.value !== 'promessa_pagamento'; if (!campo.hidden) $('input', campo).focus(); };
 }
 $('#tenNew').onclick = () => tentativaForm();
-const exportTenXlsx = () => downloadXlsx(`tentativas-${$('#tenDate').value}.xlsx`, ['Data/hora', 'Cliente', 'Canal', 'Resultado', 'Observação'],
-  tenDay().map(t => [new Date(t.created_at).toLocaleString('pt-BR'), cliById(t.cliente_id).nome, L.canal[t.canal], L.resultado[t.resultado], t.observacao || ''])).catch(fail);
+const exportTenXlsx = () => {
+  const d = calcTentativas();
+  downloadXlsx(`tentativas-${d.per.ini}${d.per.fim !== d.per.ini ? '_a_' + d.per.fim : ''}.xlsx`, ['Data/hora', 'Cliente', 'Canal', 'Operador', 'Resultado', 'Observação', 'Prometido (R$)'],
+    d.lista.map(t => [new Date(t.created_at).toLocaleString('pt-BR'), cliById(t.cliente_id).nome, canalDe(t.canal).n, t.operador || '', resDe(t.resultado).l, t.observacao || '', t.resultado === 'promessa_pagamento' ? num(t.valor_prometido) : ''])).catch(fail);
+};
 
 /* ====================== ACORDOS ====================== */
 ['#acoSearch', '#acoStatus'].forEach(s => $(s).addEventListener('input', () => renderAcordos()));
@@ -1033,25 +1223,28 @@ function relatorioFinanceiro() {
   ].join('\n');
 }
 function relatorioTentativas() {
-  const d = $('#tenDate').value || today();
-  const list = tenDay();
-  const cnt = (k, f = 'canal', l = list) => l.filter(t => t[f] === k).length;
-  const byCli = {}; for (const t of list) (byCli[t.cliente_id] ||= []).push(t);
-  const clientes = Object.entries(byCli).map(([cid, ts]) => {
-    const last = ts[ts.length - 1]; const obs = [...ts].reverse().find(t => t.observacao)?.observacao;
-    return `• ${cliById(cid).nome}: ${ts.length} tentativa(s) (WhatsApp ${cnt('whatsapp', 'canal', ts)}, E-mail ${cnt('email', 'canal', ts)}, Ligação ${cnt('ligacao', 'canal', ts)})\n  Último resultado: ${L.resultado[last.resultado]}${obs ? `\n  Observação: ${obs}` : ''}`;
+  const d = calcTentativas(), T = d.total;
+  const porCli = {}; for (const t of d.lista) (porCli[t.cliente_id] ||= []).push(t);
+  const clientes = Object.entries(porCli).map(([cid, ts]) => {
+    const ult = ts[0], obs = ts.find(t => t.observacao)?.observacao, prom = ts.filter(t => t.resultado === 'promessa_pagamento').reduce((s, t) => s + num(t.valor_prometido), 0);
+    return `• ${cliById(cid).nome}: ${ts.length} tentativa(s) · último resultado: ${resDe(ult.resultado).l}${prom ? ` · prometido ${brl0(prom)}` : ''}${obs ? `\n  Observação: ${obs}` : ''}`;
   });
   return [
-    'RELATÓRIO DE TENTATIVAS DE CONTATO · IDEAL SALES',
-    `Dia: ${fmtDate(d)}`,
+    'TENTATIVAS DE CONTATO · IDEAL SALES',
+    `Período: ${d.per.ini === d.per.fim ? fmtDate(d.per.ini) : `${fmtDate(d.per.ini)} a ${fmtDate(d.per.fim)}`}`,
     `Gerado em: ${agora()}`,
     '',
-    `TOTAL: ${list.length} tentativa(s)`,
-    `Por canal: WhatsApp ${cnt('whatsapp')} · E-mail ${cnt('email')} · Ligação ${cnt('ligacao')}`,
-    `Resultados: ${Object.entries(L.resultado).map(([k, l]) => `${l} ${cnt(k, 'resultado')}`).join(' · ')}`,
+    `TOTAL: ${T} tentativa(s) · ${d.clientes} cliente(s) contatado(s) · taxa de contato ${pctOuTraco(d.contato, T)}`,
+    `Valor prometido: ${brl0(d.prometido)}`,
+    '',
+    'POR CANAL',
+    ...d.porCanal.map(c => `${c.n}: ${c.total} (${T ? pctBR((c.total / T) * 100) : '—'}) · taxa de contato ${pctOuTraco(c.contato, c.total)} · ${c.promessas} promessa(s)`),
+    '',
+    'RESULTADOS',
+    ...d.porRes.map(r => `${r.l}: ${r.total} (${T ? pctBR((r.total / T) * 100) : '—'})`),
     '',
     'REGISTROS POR CLIENTE',
-    ...(clientes.length ? clientes : ['Nenhuma tentativa registrada neste dia.']),
+    ...(clientes.length ? clientes : [d.per.vazio]),
   ].join('\n');
 }
 const relatorioAtual = () => (S.dashView === 'tentativas' ? relatorioTentativas() : relatorioFinanceiro());
@@ -1159,7 +1352,7 @@ async function showApp(session) {
   $('#userEmail').textContent = nome || session.user.email;
   $('#avatar').textContent = initials(nome || session.user.email);
   $('#boot').hidden = true; $('#login').hidden = true; $('#app').hidden = false;
-  if (!started) { started = true; renderDashboard(); await refresh(); }
+  if (!started) { started = true; renderDashboard(); renderTentativas(); agendarAoVivo(); await refresh(); }
 }
 function showLogin() {
   started = false; S.user = null;
