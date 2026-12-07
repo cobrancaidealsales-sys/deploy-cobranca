@@ -920,25 +920,25 @@ body.sb-collapsed .nav--fim+.user{margin-top:8px}
    Só troca os tokens: todas as telas e gráficos acompanham.
    ===================================================================== */
 :root[data-theme="purple"]{
-  --is-scheme:dark;--on-acc:#160B2E;
-  --is-bg:#110922;--is-pan:#1C1036;--is-pan2:#160C2D;--is-line:#36255F;--is-grid:#2A1B4D;--is-grid2:#1B1136;--is-mark:#7C5DC7;
-  --is-ink:#FFFFFF;--is-ink2:#ECE4FB;--is-mut:#B6A5DD;--is-mut2:#8E7DBB;
-  --is-acc:#A98BFF;--is-acc2:#7C4DFF;--is-acc-hi:#CDBBFF;
-  --is-cy:#4ADEDE;--is-bad:#FF6B8B;--is-warn:#F7C65B;--is-org:#FF9A5C;--is-wa:#3DDC97;--is-violet:#F27BD6;
-  --is-prev:#3B2A69;--is-prev-dot:#5E4B98;--is-rec:#22B07D;--is-rec-hi:#5BE3AE;
-  --is-field:#1A0F33;--is-field-h:#25183F;--is-track:#120A26;--is-arr:#4A3784;
-  --is-shadow:rgba(4,0,12,.7);--is-scrim:#06020F;--is-backdrop:rgba(8,3,20,.74);
-  --is-pop-shadow:0 18px 44px rgba(4,0,12,.6);
-  --is-chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B6A5DD' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  --sb-bg:rgba(17,9,34,.84);--sb-muted:#8E7DBB;
-  --sb-thumb:#3D2A6E;--sb-thumb-hover:#A98BFF;--sb-thumb-h2:#4D3788;--sb-track-panel:rgba(17,9,34,.5);
-  --is-login-bg:#130A28;--is-login-art:#2A1452;
+  --is-scheme:dark;--on-acc:#2A0F38;
+  --is-bg:#1B0B26;--is-pan:#2A1239;--is-pan2:#220F2F;--is-line:#4F2A6B;--is-grid:#34194A;--is-grid2:#261236;--is-mark:#A85CC8;
+  --is-ink:#FFFFFF;--is-ink2:#F6E9FB;--is-mut:#C9A8DC;--is-mut2:#A183B8;
+  --is-acc:#E58CF5;--is-acc2:#B94FD6;--is-acc-hi:#F5C2FB;
+  --is-cy:#58E0D0;--is-bad:#FF5C74;--is-warn:#FFC866;--is-org:#FF9A6C;--is-wa:#4BDDA0;--is-violet:#A9A0FF;
+  --is-prev:#4A2766;--is-prev-dot:#7A4A9A;--is-rec:#22B07D;--is-rec-hi:#5BE3AE;
+  --is-field:#25102F;--is-field-h:#331A42;--is-track:#170A20;--is-arr:#6A3D8A;
+  --is-shadow:rgba(14,3,22,.7);--is-scrim:#0D0314;--is-backdrop:rgba(20,6,30,.74);
+  --is-pop-shadow:0 18px 44px rgba(14,3,22,.6);
+  --is-chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23C9A8DC' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --sb-bg:rgba(27,11,38,.84);--sb-muted:#A183B8;
+  --sb-thumb:#5A2F7A;--sb-thumb-hover:#E58CF5;--sb-thumb-h2:#6D3A92;--sb-track-panel:rgba(27,11,38,.5);
+  --is-login-bg:#1D0C29;--is-login-art:#3A1654;
 }
 :root[data-theme="purple"] .brand__logo,:root[data-theme="purple"] .login-art img{content:url(logo-roxo.png)}
 :root[data-theme="purple"] .brand__icon{content:url(logo-icone-roxo.png)}
-:root[data-theme="purple"] .is-bg::before{background:radial-gradient(700px 420px at 100% 0%,rgba(169,139,255,.22),transparent 70%),radial-gradient(600px 380px at 15% 100%,rgba(124,77,255,.18),transparent 70%)}
+:root[data-theme="purple"] .is-bg::before{background:radial-gradient(700px 420px at 100% 0%,rgba(229,140,245,.24),transparent 70%),radial-gradient(600px 380px at 15% 100%,rgba(255,143,184,.16),transparent 70%)}
 :root[data-theme="purple"] .user__avatar{background:var(--is-acc2)}
-:root[data-theme="purple"] .toast{background:#24133F;border-color:#4A2F80;color:#F1EAFF}
+:root[data-theme="purple"] .toast{background:#34163F;border-color:#6A3590;color:#FBEFFF}
 
 /* seletor de tema (menu do botão do topo) */
 .t-roxo{display:none}
@@ -954,4 +954,4 @@ body.sb-collapsed .nav--fim+.user{margin-top:8px}
 .tm-am{width:22px;height:22px;flex:none;border-radius:6px;border:1px solid var(--is-line);box-shadow:inset 0 0 0 4px var(--a1);background:var(--a2)}
 .tm-am[data-am="dark"]{--a1:#0A1022;--a2:#6F9FFF}
 .tm-am[data-am="light"]{--a1:#F3F6FC;--a2:#2F5FD0}
-.tm-am[data-am="purple"]{--a1:#110922;--a2:#A98BFF}
+.tm-am[data-am="purple"]{--a1:#1B0B26;--a2:#E58CF5}
