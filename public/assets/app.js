@@ -1985,19 +1985,33 @@ $('#tbConn').onclick = () => { if ($('#tbConn').dataset.st !== 'sync') refresh('
 addEventListener('offline', () => conexao('off'));
 addEventListener('online', () => refresh());
 
-function temaAtual() { return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'; }
+const TEMAS = { dark: 'Escuro', light: 'Claro', purple: 'Roxo' };
+function temaAtual() { const t = document.documentElement.dataset.theme; return TEMAS[t] ? t : 'dark'; }
 function syncTema() {
-  const claro = temaAtual() === 'light', b = $('#tbTema');
-  b.setAttribute('aria-label', claro ? 'Mudar para o tema escuro' : 'Mudar para o tema claro');
-  b.title = claro ? 'Tema escuro' : 'Tema claro';
-  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', claro ? 'light' : 'dark');
+  const t = temaAtual(), b = $('#tbTema');
+  b.setAttribute('aria-label', `Tema: ${TEMAS[t]}. Clique para trocar`); b.title = `Tema: ${TEMAS[t]}`;
+  $$('#tmPop [data-set-theme]').forEach(x => x.setAttribute('aria-checked', String(x.dataset.setTheme === t)));
 }
-$('#tbTema').onclick = () => {
-  const root = document.documentElement, novo = temaAtual() === 'light' ? 'dark' : 'light';
+function aplicarTema(novo) {
+  const root = document.documentElement;
   root.classList.add('theme-anim'); root.dataset.theme = novo;
   try { localStorage.setItem('is-theme', novo); } catch (e) { }
   syncTema(); setTimeout(() => root.classList.remove('theme-anim'), 260);
+}
+function fecharTemas() { $('#tmPop').hidden = true; $('#tbTema').setAttribute('aria-expanded', 'false'); }
+$('#tbTema').onclick = () => {
+  if (!$('#tmPop').hidden) return fecharTemas();
+  fecharNotif(); $('#tmPop').hidden = false; $('#tbTema').setAttribute('aria-expanded', 'true');
+  $('#tmPop [aria-checked="true"]')?.focus();
 };
+$('#tmPop').addEventListener('click', e => { const b = e.target.closest('[data-set-theme]'); if (!b) return; aplicarTema(b.dataset.setTheme); fecharTemas(); $('#tbTema').focus(); });
+$('#tmPop').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault(); const it = $$('#tmPop [data-set-theme]'), k = it.indexOf(document.activeElement);
+  it[(k + (e.key === 'ArrowDown' ? 1 : it.length - 1)) % it.length].focus();
+});
+document.addEventListener('click', e => { if (!e.target.closest('.tb-tm')) fecharTemas(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#tmPop').hidden) { fecharTemas(); $('#tbTema').focus(); } });
 syncTema();
 
 function notificacoes() {
@@ -2032,7 +2046,7 @@ function fecharNotif() { $('#ntPop').hidden = true; $('#tbNotif').setAttribute('
 $('#tbNotif').onclick = () => {
   const abrir = $('#ntPop').hidden;
   if (!abrir) return fecharNotif();
-  renderNotificacoes(); $('#ntPop').hidden = false; $('#tbNotif').setAttribute('aria-expanded', 'true');
+  fecharTemas(); renderNotificacoes(); $('#ntPop').hidden = false; $('#tbNotif').setAttribute('aria-expanded', 'true');
   $('#ntPop button:not([disabled])')?.focus();
 };
 $('#ntPop').addEventListener('click', e => {

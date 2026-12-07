@@ -36,7 +36,7 @@ Para religar o login: troque `LOGIN_ATIVO` para `true`, remova as políticas `an
 
 ## Tema e atalhos
 
-- **Tema claro/escuro:** botão no canto superior direito. A escolha fica salva no navegador; sem escolha, segue o sistema operacional.
+- **Temas Escuro, Claro e Roxo:** botão no canto superior direito abre o seletor. A escolha fica salva no navegador; sem escolha, segue o sistema operacional (claro ou escuro).
 - **Dashboard:** `Ctrl+A` abre a exportação do relatório em texto, `Ctrl+C` copia o relatório, `Ctrl+P` abre a prévia da imagem
   (com a prévia aberta, `Ctrl+C` copia a imagem) e `Ctrl+S` baixa o PNG direto.
 - **Menu lateral:** `Ctrl+→` abre e `Ctrl+←` fecha.
